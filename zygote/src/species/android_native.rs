@@ -17,7 +17,11 @@
 
 use core::ffi::CStr;
 
-use crate::{file_descriptors::Action, species::Species};
+use crate::{
+    file_descriptors::Action,
+    messages::{Command, Message},
+    species::Species,
+};
 
 /// Behaviors for launching native Android applications.
 pub struct App;
@@ -31,6 +35,10 @@ impl Species for App {
         false
     }
 
+    fn command_type_spawn(&self) -> Command {
+        Command::SpawnAndroidNative
+    }
+
     fn name(&self) -> &'static str {
         "android-native-app"
     }
@@ -40,9 +48,9 @@ impl Species for App {
     }
 
     fn gestate(&self, message_buffer: crate::server::MessageBuffer) -> ! {
-        let message = flatbuffers::root::<crate::messages::Message>(&message_buffer).unwrap();
-        let spawn_cmd = message.command_as_spawn().unwrap();
-        println!("Hello from the child process.  My name is {}", spawn_cmd.name());
+        let message = flatbuffers::root::<Message>(&message_buffer).unwrap();
+        let spawn_cmd = message.command_as_spawn_android_native().unwrap();
+        println!("Hello from the child process.  My name is {}", spawn_cmd.package());
         std::process::exit(0)
     }
 

@@ -18,18 +18,20 @@
 //! This executable can be used to preload and initialize resources before
 //! forking child processes.
 
+use std::ffi::OsStr;
 use std::{os::fd::RawFd, path::Path};
 
 use anyhow::{anyhow, bail, Result};
 use arrayvec::ArrayVec;
 use flatbuffers;
+use libloading::os::unix::{Library, RTLD_GLOBAL, RTLD_NOW};
 use log::{error, info};
 
 use crate::{
     assert_ok, config, debug_assert_ok,
     file_descriptors::{self, FileDescriptorRegistry},
     introspection::{debug_assert_single_threaded, get_proc_fd_path},
-    messages::{Command, Message},
+    messages::{self, Command, Message, MessageBuffer, MESSAGE_BUFFER_SIZE},
     species::SpeciesRef,
     sys::{self, LoopExit, LoopStatus, PollFd},
 };
@@ -75,10 +77,6 @@ impl<'a> Partition<'a> for PollBuffer {
         }
     }
 }
-
-const MESSAGE_BUFFER_SIZE: usize = 512;
-/// Statically allocated arrays used for receiving messages.
-pub type MessageBuffer = [u8; MESSAGE_BUFFER_SIZE];
 
 #[derive(Debug)]
 enum ServerStatus<T> {
@@ -136,7 +134,7 @@ impl Server {
         let signal_fd = sys::signalfd(-1, &sigset, libc::SFD_NONBLOCK).unwrap();
         registry.register(signal_fd, file_descriptors::Action::Close);
 
-        Self {
+        let server = Self {
             registry,
             species: config.species,
             pid: sys::getpid(),
@@ -146,7 +144,23 @@ impl Server {
             command_sockets: ArrayVec::new(),
 
             server_socket_path,
-        }
+        };
+
+        sys::prctl_set_name(&config.name);
+
+        // Create a new process group for this Zygote server process and its
+        // children.  The following list contains the possible error codes
+        // returned and why they are not applicable to this call site:
+        //  * EACCESS: Not possible; calling on self
+        //  * EINVAL: Both arguments are literals >= 0
+        //  * EPERM: Not applicable; we're creating a new process group, not
+        //           moving between existing ones
+        //  * EPERM: Not applicable; calling on self
+        sys::setpgid(0, 0).unwrap();
+
+        server.preload(&config.preload_libraries);
+
+        server
     }
 
     fn get_server_socket(config: &config::Server) -> Result<(RawFd, Option<String>)> {
@@ -435,11 +449,23 @@ impl Server {
         if new_pid == 0 {
             // Child process
 
+            // SAFETY: The contents of this message were received from a bound
+            //         UNIX Domain socket.  Processes with permission to read
+            //         and write to this socket are considered authorized to
+            //         spawn processes from this server.
+            //
+            //         The message data will only be read in the child process
+            //         once the server and configuration structs are dropped.
+            //         This ensures that all file descriptor registry actions
+            //         are taken before control is passed to the species code.
+            let spawn_message = unsafe { messages::SpawnMessage::new(message_buffer) };
+
             // Creating this local variable avoids capturing a reference to
             // self.
             let species: SpeciesRef = self.species;
+
             Some(move || {
-                species.gestate(message_buffer);
+                species.gestate(spawn_message);
             })
         } else {
             // Server process
@@ -453,8 +479,40 @@ impl Server {
         info!("Received command: (Stat)");
     }
 
+    fn preload<T: AsRef<OsStr>>(&self, libraries: &Vec<T>) {
+        for library_path in libraries {
+            // SAFETY: The Zygote process-server is designed to load and
+            //         execute code from shared libraries.  If a Zygote process
+            //         is launched with permissions to access these files and
+            //         the user has specified them in the preload set then the
+            //         user acknowledges that the object will be loaded, static
+            //         initializers will be called, and the contained functions
+            //         may be called.
+            let dlopen_result =
+                unsafe { Library::open(Some(library_path), RTLD_GLOBAL | RTLD_NOW) };
+
+            match dlopen_result {
+                Ok(library) => {
+                    info!("Preloaded library SUCCESS: {:?}", library_path.as_ref());
+
+                    // Extract to contained handle to prevent the library from
+                    // being closed as we exit the current scope.
+                    let _ = library.into_raw();
+                }
+                Err(err) => {
+                    error!("Preload library FAILURE: {:?} : {}", library_path.as_ref(), err);
+                }
+            };
+        }
+    }
+
     /// Execute the main server loop until the server receives a SIGTERM or
     /// [`crate::messages::Exit`] message.
+    ///
+    /// The child process thunk is returned to allow the caller to drop the
+    /// server before control flow is transferred to the species-specific
+    /// code.  This allows resources to be cleaned up and possibly sensitive
+    /// data to be deallocated.
     pub fn serve(&mut self) -> Option<impl FnOnce()> {
         loop {
             let mut poll_array = PollBuffer::from(&mut *self);

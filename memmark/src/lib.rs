@@ -18,8 +18,10 @@
 
 /// Entry point for the MemMark Zygote LibApp.
 #[no_mangle]
-pub fn zygote_entry() {
-    print!("Hello from MemMark!");
+pub fn zygote_entry(args: Vec<String>) -> i32 {
+    println!("Hello from MemMark!");
 
-    std::process::exit(0);
+    println!("Arguments: {:?}", args);
+
+    0
 }

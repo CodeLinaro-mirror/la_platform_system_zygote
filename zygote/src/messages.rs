@@ -19,20 +19,25 @@
 
 include!(concat!(env!("OUT_DIR"), "/messages.rs"));
 
-use anyhow::Result;
+use anyhow::{bail, Result};
 use clap::Parser;
 use flatbuffers::UnionWIPOffset;
 
-pub const DEFAULT_BUFFER_SIZE: usize = 1024;
+/// Default size for all message parsing and passing.
+pub const MESSAGE_BUFFER_SIZE: usize = 512;
+/// Zero-initialized message buffer
+pub const MESSAGE_BUFFER_INIT: [u8; MESSAGE_BUFFER_SIZE] = [0; MESSAGE_BUFFER_SIZE];
+/// Statically allocated arrays used for receiving messages.
+pub type MessageBuffer = [u8; MESSAGE_BUFFER_SIZE];
 
-pub trait ToFlatbuffer {
+pub trait ToFlatBuffer {
     fn build_command(
         &self,
         builder: &mut flatbuffers::FlatBufferBuilder,
     ) -> (Command, flatbuffers::WIPOffset<UnionWIPOffset>);
 
     fn build<'a>(&self) -> flatbuffers::FlatBufferBuilder<'a> {
-        let mut builder = flatbuffers::FlatBufferBuilder::<'a>::with_capacity(DEFAULT_BUFFER_SIZE);
+        let mut builder = flatbuffers::FlatBufferBuilder::<'a>::with_capacity(MESSAGE_BUFFER_SIZE);
 
         let (command_type, command) = self.build_command(&mut builder);
 
@@ -48,7 +53,7 @@ pub trait ToFlatbuffer {
 #[derive(Debug, Parser)]
 pub struct ExitParser;
 
-impl ToFlatbuffer for ExitParser {
+impl ToFlatBuffer for ExitParser {
     fn build_command(
         &self,
         builder: &mut flatbuffers::FlatBufferBuilder,
@@ -63,7 +68,7 @@ pub struct SpawnAndroidNativeParser {
     package: String,
 }
 
-impl ToFlatbuffer for SpawnAndroidNativeParser {
+impl ToFlatBuffer for SpawnAndroidNativeParser {
     fn build_command(
         &self,
         builder: &mut flatbuffers::FlatBufferBuilder,
@@ -85,19 +90,28 @@ impl ToFlatbuffer for SpawnAndroidNativeParser {
 pub struct SpawnLibAppParser {
     #[arg(required(true))]
     path: String,
+
+    #[arg(trailing_var_arg(true))]
+    pub args: Vec<String>,
 }
 
-impl ToFlatbuffer for SpawnLibAppParser {
+impl ToFlatBuffer for SpawnLibAppParser {
     fn build_command(
         &self,
         builder: &mut flatbuffers::FlatBufferBuilder,
     ) -> (Command, flatbuffers::WIPOffset<UnionWIPOffset>) {
         let packed_path = builder.create_string(self.path.as_str());
+        let packed_args_strings: Vec<_> =
+            self.args.iter().map(|arg| builder.create_string(arg.as_str())).collect();
+        let packed_args_vector = builder.create_vector(&packed_args_strings);
 
         (
             Command::SpawnLibApp,
-            SpawnLibApp::create(builder, &SpawnLibAppArgs { path: Some(packed_path) })
-                .as_union_value(),
+            SpawnLibApp::create(
+                builder,
+                &SpawnLibAppArgs { path: Some(packed_path), args: Some(packed_args_vector) },
+            )
+            .as_union_value(),
         )
     }
 }
@@ -108,7 +122,7 @@ pub struct SpawnMockParser {
     name: String,
 }
 
-impl ToFlatbuffer for SpawnMockParser {
+impl ToFlatBuffer for SpawnMockParser {
     fn build_command(
         &self,
         builder: &mut flatbuffers::FlatBufferBuilder,
@@ -125,11 +139,58 @@ impl ToFlatbuffer for SpawnMockParser {
 #[derive(Debug, Parser)]
 pub struct StatParser;
 
-impl ToFlatbuffer for StatParser {
+impl ToFlatBuffer for StatParser {
     fn build_command(
         &self,
         builder: &mut flatbuffers::FlatBufferBuilder,
     ) -> (Command, flatbuffers::WIPOffset<UnionWIPOffset>) {
         (Command::Stat, Stat::create(builder, &StatArgs {}).as_union_value())
+    }
+}
+
+/// A wrapper class used to ensure that the process server and species code
+/// document the invariants and safety checks that they rely upon when handling
+/// spawn messages.
+#[repr(transparent)]
+pub struct SpawnMessage {
+    buffer: MessageBuffer,
+}
+
+impl SpawnMessage {
+    /// Constructor
+    ///
+    /// # Safety
+    /// Once consumed, the contents of the MessageBuffer can be used to access
+    /// file system resources and execute code.  For this reason, the contents
+    /// of the MessageBuffer must come from a trusted source that is authorized
+    /// to execute commands in the current process's context.
+    pub unsafe fn new(message_buffer: MessageBuffer) -> SpawnMessage {
+        SpawnMessage { buffer: message_buffer }
+    }
+}
+
+impl AsRef<MessageBuffer> for SpawnMessage {
+    fn as_ref(&self) -> &MessageBuffer {
+        &self.buffer
+    }
+}
+
+pub fn build_message<'a>(
+    command_name: &'a String,
+    command_args: &'a [String],
+) -> Result<flatbuffers::FlatBufferBuilder<'a>> {
+    let extra_args_iter = std::iter::once(command_name).chain(command_args.iter());
+
+    match command_name.as_str() {
+        "Exit" => Ok(ExitParser::try_parse_from(extra_args_iter)?.build()),
+        "SpawnAndroidNative" => {
+            Ok(SpawnAndroidNativeParser::try_parse_from(extra_args_iter)?.build())
+        }
+        "SpawnLibApp" => Ok(SpawnLibAppParser::try_parse_from(extra_args_iter)?.build()),
+        "SpawnMock" => Ok(SpawnMockParser::try_parse_from(extra_args_iter)?.build()),
+        "Stat" => Ok(StatParser::try_parse_from(extra_args_iter)?.build()),
+        _ => {
+            bail!("Invalid command type: {}", command_name)
+        }
     }
 }

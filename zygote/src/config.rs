@@ -42,7 +42,26 @@ pub struct Cli {
     pub command_name: String,
 
     /// Additional arguments that might be used by the command
+    #[arg(trailing_var_arg(true))]
     pub command_args: Vec<String>,
+}
+
+/// Configuration values used by the Zygote launch utility.  This API is
+/// temporary as the message types evolve.
+#[derive(Parser)]
+pub struct Launch {
+    /// Controls verbosity of logging; defaults to Warn
+    #[arg(long, alias("verbose"), short_alias('v'), num_args(0..=1), default_value("2"), default_missing_value("4"), value_parser(log_level_parser))]
+    pub log_level: LevelFilter,
+
+    /// Additional arguments that might be used by the command
+    #[arg(trailing_var_arg(true))]
+    pub spawn_args: Vec<String>,
+
+    /// A runtime-defined reference to Species-specific behavior
+    /// implementations.
+    #[arg(long)]
+    pub species: SpeciesRef,
 }
 
 /// Configuration values used to determine the runtime behavior of a Zygote
@@ -50,7 +69,7 @@ pub struct Cli {
 #[derive(Parser)]
 pub struct Server {
     /// Process name for the Zygote
-    #[arg(short, long, default_value("zygote"))]
+    #[arg(long, short, default_value("zygote"))]
     pub name: String,
 
     /// Controls verbosity of logging; defaults to Warn
@@ -66,17 +85,21 @@ pub struct Server {
     /// implementations.
     #[arg(long)]
     pub species: SpeciesRef,
+
+    /// Libraries to be preloaded by the server
+    #[arg(long("preload-library"), short('l'), action(clap::ArgAction::Append))]
+    pub preload_libraries: Vec<String>,
 }
 
 fn log_level_parser(parse_arg: &str) -> Result<LevelFilter> {
-    match parse_arg.parse::<usize>()? {
-        0 => Ok(LevelFilter::Off),
-        1 => Ok(LevelFilter::Error),
-        2 => Ok(LevelFilter::Warn),
-        3 => Ok(LevelFilter::Info),
-        4 => Ok(LevelFilter::Debug),
-        5 => Ok(LevelFilter::Trace),
-        _ => bail!("Invalid log level"),
+    match parse_arg {
+        "0" => Ok(LevelFilter::Off),
+        "1" => Ok(LevelFilter::Error),
+        "2" => Ok(LevelFilter::Warn),
+        "3" => Ok(LevelFilter::Info),
+        "4" => Ok(LevelFilter::Debug),
+        "5" => Ok(LevelFilter::Trace),
+        level => bail!("Invalid log level: {}", level),
     }
 }
 

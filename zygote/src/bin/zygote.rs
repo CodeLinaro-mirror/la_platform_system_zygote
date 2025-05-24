@@ -21,9 +21,22 @@
 use anyhow::Result;
 use clap::Parser;
 
-use zygote::{config, server};
+use zygote::{config, server, sys};
 
 fn main() -> Result<()> {
+    if let Some(thunk) = run_server() {
+        thunk()
+    }
+
+    Ok(())
+}
+
+/// Parse configuration values, instantiate the server, and run it.
+///
+/// The server is constructed in, and the child-side thunk returned from, this
+/// frame to ensure that the configuration and server resources are dropped
+/// before the thunk is evaluated.
+fn run_server() -> Option<impl FnOnce()> {
     let config = config::Server::parse();
 
     logger::init(
@@ -32,11 +45,8 @@ fn main() -> Result<()> {
             .with_max_level(config.log_level),
     );
 
+    log::info!("Starting Zygote server ({}) with PID {}", config.name, sys::getpid());
+
     let mut server = server::Server::new(&config);
-
-    if let Some(thunk) = server.serve() {
-        thunk()
-    }
-
-    Ok(())
+    server.serve()
 }

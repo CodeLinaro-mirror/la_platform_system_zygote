@@ -13,8 +13,22 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Generated Rust bindings for the Flatbuffer schema defined in `schemas/messages.fbs`
+package {
+    default_applicable_licenses: ["Android-Apache-2.0"],
+}
 
-#![allow(dead_code, missing_docs, unsafe_op_in_unsafe_fn, unused_imports, clippy::all)]
-
-include!(concat!(env!("OUT_DIR"), "/messages.rs"));
+rust_library {
+    name: "libmemmark",
+    crate_name: "memmark",
+    host_supported: true,
+    edition: "2021",
+    srcs: [
+        "src/lib.rs",
+    ],
+    shared: {
+        enabled: true,
+        srcs: [
+            "src/lib.rs",
+        ],
+    },
+}

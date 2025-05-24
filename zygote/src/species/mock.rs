@@ -19,6 +19,7 @@ use core::ffi::CStr;
 
 use crate::{
     file_descriptors::Action,
+    messages::{self, Command},
     species::{file_entry, socket_entry, FileAllowListEntry, SocketAllowListEntry, Species},
 };
 
@@ -51,6 +52,10 @@ impl Species for Turtle {
         ALLOWED_SOCKET_PATHS.iter().any(|entry| entry.data == path)
     }
 
+    fn command_type_spawn(&self) -> Command {
+        Command::SpawnMock
+    }
+
     fn name(&self) -> &'static str {
         "mock"
     }
@@ -59,9 +64,9 @@ impl Species for Turtle {
         ALLOWED_FILE_PATHS.iter().any(|entry| entry.data == path_str)
     }
 
-    fn gestate(&self, message_buffer: crate::server::MessageBuffer) -> ! {
-        let message = flatbuffers::root::<crate::messages::Message>(&message_buffer).unwrap();
-        let spawn_cmd = message.command_as_spawn().unwrap();
+    fn gestate(&self, spawn_message: messages::SpawnMessage) -> ! {
+        let message = flatbuffers::root::<messages::Message>(spawn_message.as_ref()).unwrap();
+        let spawn_cmd = message.command_as_spawn_mock().unwrap();
         println!("Hello from the child process.  My name is {}", spawn_cmd.name());
         std::process::exit(0)
     }

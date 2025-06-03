@@ -124,7 +124,8 @@ pub struct Server {
     server_socket: RawFd,
     client_sockets: ArrayVec<RawFd, BUFFER_SIZE_CLIENT_SOCKETS>,
 
-    child_priority: Option<i32>,
+    priority_initial: Option<i32>,
+    priority_final: Option<i32>,
     server_socket_path: Option<String>,
 
     preload_uid: Option<libc::uid_t>,
@@ -158,7 +159,8 @@ impl Server {
             server_socket,
             client_sockets: ArrayVec::new(),
 
-            child_priority: config.child_priority,
+            priority_initial: config.priority_initial,
+            priority_final: config.priority_final,
             server_socket_path,
 
             preload_uid: config.preload_uid,
@@ -480,15 +482,21 @@ impl Server {
         fd: RawFd,
         message_buffer: MessageBuffer,
     ) -> LoopControl<ClientLoopControl<impl FnOnce() + use<>>> {
+        // The server does not spawn any threads.  Preloaded library
+        // initializers should not start any threads.  Any threads created by
+        // species-specific code during initialization must be terminated when
+        // control is returned to the process-server.
+        debug_assert_single_threaded();
+        debug_assert_ok!(self.registry.audit());
+
         let parcel = flatbuffers::root::<Parcel>(&message_buffer).unwrap();
         info!("Received message: ({:?})", parcel.message_type());
 
-        debug_assert_ok!(self.registry.audit());
+        #[cfg(target_os = "android")]
+        // SAFETY: This is called in a single-threaded context
+        let fds_error_level = unsafe { sys::android::fdsan_get_error_level() };
 
-        debug_assert_single_threaded();
-        // SAFETY: The server never spawns any threads directly and none of the
-        //         used libraries should spawn threads either.  The above debug
-        //         assertion is used to verify this property.
+        // SAFETY: This is called in a single-threaded context.
         //
         //         The `fork()` function can produce the following errors:
         //         EAGAIN, ENOMEM, ENOSYS, ERESTARTNOINTR.
@@ -503,7 +511,7 @@ impl Server {
         if new_pid == 0 {
             // Child process
 
-            if let Some(priority) = self.child_priority {
+            if let Some(priority) = self.priority_initial {
                 if sys::setpriority(libc::PRIO_PROCESS, 0, priority).is_err() {
                     // EINVAL, EPERM, and ESRCH only apply when setting the
                     // priority of other processes.
@@ -522,11 +530,35 @@ impl Server {
             //         are taken before control is passed to the species code.
             let spawn_message = unsafe { messages::SpawnMessage::new(message_buffer) };
 
-            // Creating this local variable avoids capturing a reference to
-            // self.
-            let species: SpeciesRef = self.species;
+            // Creating these local copies avoids capturing additional
+            // references.
 
-            Break(ClientLoopControl::Child(move || species.gestate(spawn_message)))
+            let species: SpeciesRef = self.species;
+            let priority_final = self.priority_final;
+
+            Break(ClientLoopControl::Child(move || {
+                debug_assert_single_threaded();
+
+                #[cfg(target_os = "android")]
+                {
+                    sys::android::reset_stack_guards();
+
+                    // SAFETY: This is called in a single-threaded context
+                    unsafe {
+                        sys::android::fdsan_set_error_level(fds_error_level);
+                    }
+
+                    if sys::android::set_zygote_child().is_err() {
+                        error!("Failed to android_mallopt(M_SET_ZYGOTE_CHILD)");
+                    }
+
+                    if let Err(errno) = sys::mallopt(libc::M_DECAY_TIME, 1) {
+                        error!("Failed to mallopt(M_DECAY_TIME): {}", errno);
+                    }
+                }
+
+                species.gestate(spawn_message, priority_final)
+            }))
         } else {
             // Server process
             info!("Spawned process {}", new_pid);

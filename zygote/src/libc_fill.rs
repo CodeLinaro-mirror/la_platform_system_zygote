@@ -17,10 +17,39 @@
 //! defined by the `libc` crate for some platforms.
 
 #[cfg(target_os = "android")]
-use core::ffi::c_int;
+use core::ffi::{c_int, c_uint, c_void};
 
 #[cfg(target_os = "android")]
 unsafe extern "C" {
+    /// Return the current process's FDSan error level
+    ///
+    /// # Safety
+    /// This function is not thread safe.
+    ///
+    /// See: https://android.googlesource.com/platform/bionic/+/master/docs/fdsan.md
+    pub fn android_fdsan_get_error_level() -> c_uint;
+
+    /// Sets the process's FDSan error level and returns the previous value
+    ///
+    /// # Safety
+    /// This function is not thread safe.
+    ///
+    /// See: https://android.googlesource.com/platform/bionic/+/master/docs/fdsan.md
+    pub fn android_fdsan_set_error_level(level: c_uint) -> c_uint;
+
+    /// Set Android-specific allocation options.
+    ///
+    /// See: https://cs.android.com/android/platform/superproject/main/+/main:bionic/libc/bionic/android_mallopt.cpp
+    pub fn android_mallopt(opcode: c_int, arg: *mut c_void, arg_size: usize) -> bool;
+
+    /// Reset the thread's stack protection salt
+    ///
+    /// The caller should not return after calling this function.  If it does,
+    /// and stack protection is enabled, the program will crash.
+    ///
+    /// See: https://cs.android.com/android/platform/superproject/main/+/main:bionic/libc/bionic/__libc_init_main_thread.cpp;l=104
+    pub safe fn android_reset_stack_guards();
+
     /// This variant of `dup` is used by
     /// [`file_descriptor::FileDescriptorEntry::execute`] to ensure that the
     /// correct flags (e.g. libc::O_CLOEXEC) are set during the duplication

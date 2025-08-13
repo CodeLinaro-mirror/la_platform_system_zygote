@@ -15,7 +15,7 @@
 
 //! Implementation of behaviors for child processes
 
-use core::ffi::CStr;
+use std::ffi::{CStr, CString};
 
 use log::warn;
 
@@ -42,7 +42,7 @@ pub(crate) fn re_initialize(
     species.re_initialize_prologue(re_init_data);
 
     // Set the process name
-    sys::prctl_set_name(&ZYGOTE_CHILD_PROCESS_INITIAL_NAME.to_bytes());
+    sys::set_new_process_name(ZYGOTE_CHILD_PROCESS_INITIAL_NAME);
 
     // Tell the kernel that this thread should keep its capabilities after it
     // changes it UID.
@@ -120,4 +120,10 @@ pub(crate) fn re_initialize(
         .unwrap();
 
     // TODO: Set SELinux context
+
+    if let Some(name) = &spawn_params.process_name {
+        if let Ok(name_cstr) = CString::new(name.clone()) {
+            sys::set_new_process_name(&name_cstr);
+        }
+    }
 }

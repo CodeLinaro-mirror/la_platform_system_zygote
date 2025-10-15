@@ -20,7 +20,7 @@
 use core::ffi::{c_char, c_int, c_long, c_uint, c_void};
 use std::os::fd::RawFd;
 
-use libc::{pid_t, syscall};
+use libc::pid_t;
 
 /// Arguments for calls to [`clone3`]
 ///
@@ -134,7 +134,16 @@ impl clone_args {
     }
 }
 
-/// A wrapper around the `clone3` system call.
+/// The crate's internal wrapper around the `clone3` system call.
+///
+/// The `fn_ptr` and `arg` parameters are only supported by the BIONIC
+/// wrapper for the `clone3` system call.  They are included here for signature
+/// compatibility between the raw-system call fallback and the BIONIC bindings,
+/// but if the values aren't null the function either drop them (release) or
+/// fail an assert (debug).
+///
+/// The publicly-visible `clone3` wrapper ([`crate::clone3`]) does not expose
+/// these parameters and thus can't trigger this behavior.
 ///
 /// # Safety
 /// Safe usage of this function is very complicated and has many conditions.
@@ -142,16 +151,19 @@ impl clone_args {
 /// default value for the [`clone_args`] struct will emulate a call to `fork`.
 ///
 /// See: `man clone3`
-pub unsafe fn clone3(args: &clone_args) -> c_long {
+#[cfg(not(target_os = "android"))]
+pub(crate) unsafe fn clone3(
+    cl_args: *const clone_args,
+    size: libc::size_t,
+    child_fn: Option<unsafe extern "C" fn(*mut c_void) -> c_int>,
+    arg: *mut c_void,
+) -> c_long {
+    debug_assert!(child_fn.is_none());
+    debug_assert_eq!(arg, core::ptr::null_mut());
+
     // SAFETY: The pointer argument to this system call is taken from a valid
     //         reference and the size is computed directly by the compiler.
-    unsafe {
-        syscall(
-            libc::SYS_clone3,
-            args as *const _ as u64,
-            std::mem::size_of::<clone_args>() as libc::size_t,
-        )
-    }
+    unsafe { libc::syscall(libc::SYS_clone3, cl_args as u64, size) }
 }
 
 #[cfg(target_os = "android")]
@@ -163,6 +175,22 @@ unsafe extern "C" {
     ///
     /// See `man dup`
     pub fn dup3(oldfd: c_int, newfd: c_int, flags: c_int) -> c_int;
+
+    /// Bindings for a BIONIC-specific wrapper around the `clone3` system call.
+    ///
+    /// # Safety
+    /// Safe usage of this function is very complicated and has many
+    /// conditions.  Refer to the manual page for a detailed description of all
+    /// arguments.  The default value for the [`clone_args`] struct will
+    /// emulate a call to `fork`.
+    ///
+    /// See: `man clone3`
+    pub(crate) fn clone3(
+        cl_args: *const clone_args,
+        size: libc::size_t,
+        child_fn: Option<unsafe extern "C" fn(*mut c_void) -> c_int>,
+        arg: *mut c_void,
+    ) -> c_long;
 }
 
 #[cfg(not(target_env = "musl"))]

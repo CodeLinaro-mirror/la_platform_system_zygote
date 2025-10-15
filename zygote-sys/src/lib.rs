@@ -986,7 +986,14 @@ pub fn bind<SockAddrType>(fd: RawFd, sockaddr: &SocketAddr<SockAddrType>) -> Res
 pub unsafe fn clone3(args: &clone_args) -> Result<libc::pid_t> {
     // SAFETY: The pointer argument is derived from a valid reference and the
     //         result value is checked and wrapped in a Result.
-    check_failure(unsafe { libc_fill::clone3(args) as libc::pid_t })
+    check_failure(unsafe {
+        libc_fill::clone3(
+            args,
+            std::mem::size_of::<clone_args>() as libc::size_t,
+            None,
+            ptr::null_mut(),
+        ) as libc::pid_t
+    })
 }
 
 /// A safe wrapper around [`libc::close`].

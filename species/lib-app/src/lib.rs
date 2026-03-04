@@ -24,7 +24,7 @@ use libloading::os::unix::{Library, RTLD_GLOBAL, RTLD_NOW, Symbol};
 use log::{error, info, warn};
 
 use zygote::{
-    file_descriptors::Action,
+    file_descriptors::{Action, Context},
     species::{Species, SpeciesPtr},
 };
 use zygote_messages::{self as messages, SpawnParamsCommon, SpawnPayload};
@@ -38,23 +38,19 @@ const ENTRY_SYMBOL_NAME: &CStr = c"zygote_entry";
 pub struct App;
 
 impl Species for App {
-    fn bound_abstract_socket_is_allowed(&self, _name: &str) -> bool {
+    fn bound_abstract_socket_is_allowed(&self, _context: Context, _name: &str) -> bool {
         false
     }
 
-    fn bound_socket_path_is_allowed(&self, _path: &str) -> bool {
+    fn bound_socket_path_is_allowed(&self, _context: Context, _path: &str) -> bool {
         false
-    }
-
-    fn capture_reinitialization_data(&mut self) {
-        // Nothing to do here
     }
 
     fn clone(&self) -> SpeciesPtr {
         Box::new(Self)
     }
 
-    fn file_is_allowed(&self, _path: &CStr) -> bool {
+    fn file_is_allowed(&self, _context: Context, _path: &CStr) -> bool {
         false
     }
 
@@ -118,11 +114,11 @@ impl Species for App {
         }
     }
 
-    fn get_file_action(&self, _path: &CStr) -> Option<Action> {
+    fn get_file_action(&self, _context: Context, _path: &CStr) -> Option<Action> {
         None
     }
 
-    fn get_peer_socket_action(&self, _path: &str) -> Option<Action> {
+    fn get_peer_socket_action(&self, _context: Context, _path: &str) -> Option<Action> {
         None
     }
 
@@ -134,8 +130,12 @@ impl Species for App {
         "lib-app"
     }
 
-    fn peer_socket_path_is_allowed(&self, _path: &str) -> bool {
+    fn peer_socket_path_is_allowed(&self, _context: Context, _path: &str) -> bool {
         false
+    }
+
+    fn prefork(&mut self) {
+        // Nothing to do here
     }
 
     fn preload(&self) -> Result<(), zygote::species::Error> {

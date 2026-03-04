@@ -420,7 +420,7 @@ impl Server {
             .map_err(ServerError::Poll)?;
 
         // Register any unregistered file descriptors such as those used for logging.
-        registry.register_new()?;
+        registry.register_new(file_descriptors::Context::ServerNew)?;
         registry.audit().map_err(|error| ServerError::FdRegistryFailure(error.into()))?;
 
         let server = Self {
@@ -896,6 +896,9 @@ impl Server {
         // species-specific code during initialization must be terminated when
         // control is returned to the process-server.
         debug_assert_single_threaded();
+
+        self.species.prefork();
+
         debug_assert_ok!(self.registry.audit());
 
         let message =
@@ -997,9 +1000,6 @@ impl Server {
         fd: RawFd,
         message_buffer: MessageBuffer,
     ) -> LoopControl<ServerControlResult<impl FnOnce() -> Infallible + use<>, ClientError>> {
-        // Creating local copies avoids capturing additional references.
-        self.species.capture_reinitialization_data();
-
         self.handle_spawn(fd, message_buffer, move |server, spawn_params| {
             // SAFETY: The contents of this message were received from a bound
             //         UNIX Domain socket.  Processes with permission to read
@@ -1047,8 +1047,6 @@ impl Server {
         socket_path: String,
         tagged_buffer: TaggedMessageBuffer,
     ) -> LoopControl<ServerControlResult<Thunk, ClientError>> {
-        self.species.capture_reinitialization_data();
-
         self.handle_spawn(fd, tagged_buffer.buffer, move |server, spawn_params| {
             let latency_ms = tagged_buffer.arrival_time.elapsed().as_millis() as i64;
             let subspecies_name = spawn_params.process_name.as_deref().unwrap_or_default();
@@ -1061,6 +1059,8 @@ impl Server {
             child_process::re_initialize(server.species.as_mut(), &spawn_params, spawn_payload);
 
             server.species.speciate(spawn_payload);
+            server.registry.register_new(file_descriptors::Context::PostSpeciation)?;
+
             server
                 .re_initialize_as_subspecies(socket_path)
                 .map_err(|_| ClientError::Reinitialization)?;

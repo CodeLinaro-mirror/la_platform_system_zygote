@@ -42,6 +42,15 @@ use zygote_sys::{
     procfs::{ProcFdIterator, ProcFsError, get_proc_fd_link_info},
 };
 
+/// The context in which file descriptors are being registered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Context {
+    /// Initial registration of file descriptors when the server starts.
+    ServerNew,
+    /// Registration of newly opened file descriptors after subspecies speciation (preload).
+    PostSpeciation,
+}
+
 const DYNAMIC_ALLOW_LIST_SIZE: usize = 64;
 const REGISTRY_SIZE: usize = 128;
 
@@ -802,14 +811,14 @@ impl FileDescriptorRegistry {
         info!("Resetting FileDescriptorRegistry for subspecies");
 
         // Register FDs opened by the app's preload routine.
-        self.register_new()?;
+        self.register_new(Context::PostSpeciation)?;
         self.audit().map_err(FdRegistryError::AuditFailure)
     }
 
     /// Queries the Zygote and species abstract socket allow lists
-    fn bound_abstract_socket_is_allowed(&self, name: &str) -> bool {
+    fn bound_abstract_socket_is_allowed(&self, context: Context, name: &str) -> bool {
         self.allowed_socket_names.contains(&name.to_owned())
-            || self.species.bound_abstract_socket_is_allowed(name)
+            || self.species.bound_abstract_socket_is_allowed(context, name)
     }
 
     /// Adds a file path to the allow list
@@ -879,17 +888,17 @@ impl FileDescriptorRegistry {
     }
 
     /// Queries the Zygote and species bound socket allow lists
-    fn bound_socket_path_is_allowed(&self, path: &str) -> bool {
+    fn bound_socket_path_is_allowed(&self, context: Context, path: &str) -> bool {
         ALLOWED_SOCKET_PATHS.contains(&path)
             || self.allowed_socket_paths.contains(&path.to_owned())
-            || self.species.bound_socket_path_is_allowed(path)
+            || self.species.bound_socket_path_is_allowed(context, path)
     }
 
     /// Queries the Zygote and species peer socket path allow lists
-    fn peer_socket_path_is_allowed(&self, path: &str) -> bool {
+    fn peer_socket_path_is_allowed(&self, context: Context, path: &str) -> bool {
         ALLOWED_PEER_SOCKET_PATHS.contains(&path)
             || self.allowed_peer_socket_paths.contains(&path.to_owned())
-            || self.species.peer_socket_path_is_allowed(path)
+            || self.species.peer_socket_path_is_allowed(context, path)
     }
 
     /// Iterate through the registry and perform all Close,
@@ -909,12 +918,12 @@ impl FileDescriptorRegistry {
     }
 
     /// Queries the Zygote and species allowed files lists.
-    fn file_is_allowed(&self, path: &CStr) -> FdRegistryResult<bool> {
+    fn file_is_allowed(&self, context: Context, path: &CStr) -> FdRegistryResult<bool> {
         let path_str = path.to_str().map_err(FdRegistryError::Utf8)?;
 
         Ok(ALLOWED_FILE_PATHS.contains(&path_str)
             || self.allowed_file_paths.iter().any(|allowed_path| allowed_path == path_str)
-            || self.species.file_is_allowed(path))
+            || self.species.file_is_allowed(context, path))
     }
 
     /// Searches through the sorted list of file descriptors (starting from
@@ -990,7 +999,7 @@ impl FileDescriptorRegistry {
     /// Iterate through all open file descriptors and register any unregistered
     /// descriptors using a default action.
     #[tracing::instrument(level = "trace", skip_all)]
-    pub fn register_new(&mut self) -> FdRegistryResult<()> {
+    pub fn register_new(&mut self, context: Context) -> FdRegistryResult<()> {
         debug_assert!(self.data.is_sorted_by_key(|entry| entry.fd));
 
         let mut registry_index: usize = 0;
@@ -1003,14 +1012,15 @@ impl FileDescriptorRegistry {
             }
 
             let info = FileDescriptorInfo::try_from(fd)?;
+
             let action = match info {
                 FileDescriptorInfo::BoundSocket(SocketAddress::Abstract(ref name))
-                    if self.bound_abstract_socket_is_allowed(name) =>
+                    if self.bound_abstract_socket_is_allowed(context, name) =>
                 {
                     Action::DupeNull
                 }
                 FileDescriptorInfo::BoundSocket(SocketAddress::Path(ref path))
-                    if self.bound_socket_path_is_allowed(path) =>
+                    if self.bound_socket_path_is_allowed(context, path) =>
                 {
                     Action::DupeNull
                 }
@@ -1021,9 +1031,9 @@ impl FileDescriptorRegistry {
                     });
                 }
                 FileDescriptorInfo::ConnectedSocket(SocketAddress::Path(ref path))
-                    if self.peer_socket_path_is_allowed(path) =>
+                    if self.peer_socket_path_is_allowed(context, path) =>
                 {
-                    self.species.get_peer_socket_action(path).unwrap_or(Action::DupeNull)
+                    self.species.get_peer_socket_action(context, path).unwrap_or(Action::DupeNull)
                 }
                 FileDescriptorInfo::ConnectedSocket(address) => {
                     return Err(FdRegistryError::UnregisteredConnectedSocket {
@@ -1040,8 +1050,8 @@ impl FileDescriptorRegistry {
                 FileDescriptorInfo::File { ref path, .. } => {
                     let path_cstr = path.as_cstr().map_err(|_| FdRegistryError::InvalidCString)?;
 
-                    if self.file_is_allowed(path_cstr)? {
-                        self.species.get_file_action(path_cstr).unwrap_or(Action::Reopen)
+                    if self.file_is_allowed(context, path_cstr)? {
+                        self.species.get_file_action(context, path_cstr).unwrap_or(Action::Reopen)
                     } else {
                         return Err(FdRegistryError::UnregisteredFile {
                             fd,
@@ -1081,7 +1091,7 @@ mod test {
     };
 
     use crate::{
-        file_descriptors::{FileDescriptorInfo, FileDescriptorRegistry, SocketAddress},
+        file_descriptors::{Context, FileDescriptorInfo, FileDescriptorRegistry, SocketAddress},
         species::link_library_and_extract_constructor,
     };
 
@@ -1142,10 +1152,12 @@ mod test {
             let paths = ZygoteBinaryPaths::new().unwrap();
 
             // SAFETY: The build system is responsible for placing the Mock species' library in this location.
-            let turtle = unsafe { link_library_and_extract_constructor(paths.libzygote_species_mock) }
-                .unwrap()();
+            let turtle =
+                unsafe { link_library_and_extract_constructor(paths.libzygote_species_mock) }
+                    .unwrap()();
 
-            let mut registry = FileDescriptorRegistry::new(turtle).expect("Failed to create registry");
+            let mut registry =
+                FileDescriptorRegistry::new(turtle).expect("Failed to create registry");
 
             // Test allow_file
             let file_path = "/test/allowed/file".to_string();
@@ -1156,7 +1168,7 @@ mod test {
             let socket_name = "test_abstract_socket".to_string();
             registry.allow_abstract_socket(socket_name.clone());
             assert!(registry.allowed_socket_names.contains(&socket_name));
-            assert!(registry.bound_abstract_socket_is_allowed(&socket_name));
+            assert!(registry.bound_abstract_socket_is_allowed(Context::ServerNew, &socket_name));
 
             // Test allow_bound_socket
             let socket_path = "/test/bound/socket".to_string();
@@ -1170,8 +1182,9 @@ mod test {
         manage_test(|| {
             let paths = ZygoteBinaryPaths::new().unwrap();
             // SAFETY: The build system is responsible for placing the Mock species' library in this location.
-            let turtle = unsafe { link_library_and_extract_constructor(paths.libzygote_species_mock) }
-                .unwrap()();
+            let turtle =
+                unsafe { link_library_and_extract_constructor(paths.libzygote_species_mock) }
+                    .unwrap()();
 
             let registry = FileDescriptorRegistry::new(turtle).unwrap();
             // Stdio should be registered
@@ -1179,6 +1192,37 @@ mod test {
             assert_eq!(registry.data[0].fd, 0);
             assert_eq!(registry.data[1].fd, 1);
             assert_eq!(registry.data[2].fd, 2);
+        });
+    }
+
+    #[test]
+    fn registry_post_speciation_ignore() {
+        manage_test(|| {
+            let paths = ZygoteBinaryPaths::new().unwrap();
+
+            // SAFETY: The build system is responsible for placing the Mock species' library in this location.
+            let turtle =
+                unsafe { link_library_and_extract_constructor(paths.libzygote_species_mock) }
+                    .unwrap()();
+
+            let mut registry =
+                FileDescriptorRegistry::new(turtle).expect("Failed to create registry");
+
+            // Create a temporary file which is NOT registered.
+            let path = "/tmp/zygote_test_file";
+            let file = File::create(path).unwrap();
+
+            // In ServerNew context, registering this unregistered File should fail.
+            let res = registry.register_new(Context::ServerNew);
+            assert!(res.is_err());
+
+            // In PostSpeciation context, it should succeed and register them as Ignore.
+            let res = registry.register_new(Context::PostSpeciation);
+            assert!(res.is_ok());
+
+            // Clean up
+            drop(file);
+            std::fs::remove_file(path).unwrap();
         });
     }
 }

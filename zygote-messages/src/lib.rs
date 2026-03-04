@@ -465,6 +465,12 @@ pub enum SpawnPayload<'a> {
         runtime_flags: u32,
         /// Whether or not to run the process as top-app.
         top_app: bool,
+        /// The ISA of the app's binaries.
+        #[marshal(packed)]
+        instruction_set: Option<&'a str>,
+        /// The directory of the application data.
+        #[marshal(packed)]
+        app_data_dir: Option<&'a str>,
     },
     /// Spawn data for the subspecies Zygote
     #[inner_type_name = "SpawnSubspeciesAndroidNative"]
@@ -504,6 +510,12 @@ pub enum SpawnPayload<'a> {
         reserved_address: u64,
         /// Reserved size for the subspecies library
         reserved_size: u64,
+        /// The ISA of the app's binaries.
+        #[marshal(packed)]
+        instruction_set: Option<&'a str>,
+        /// The directory of the application data.
+        #[marshal(packed)]
+        app_data_dir: Option<&'a str>,
     },
     /// Spawn data for [`species::lib_app::App`]
     #[inner_type_name = "SpawnLibApp"]
@@ -596,6 +608,10 @@ pub enum SpawnPayloadParser {
         /// Whether or not to run the process as top-app.
         #[arg(required(true))]
         top_app: bool,
+        /// The ISA of the app's binaries.
+        instruction_set: Option<String>,
+        /// The directory of the application data.
+        app_data_dir: Option<String>,
     },
     /// Request the creation of a subspecies Zygote process
     #[cfg(all(target_os = "android", feature = "android-native"))]
@@ -642,6 +658,12 @@ pub enum SpawnPayloadParser {
         /// Reserved size for the library
         #[arg(long)]
         reserved_size: u64,
+        /// The ISA of the app's binaries.
+        #[arg(long)]
+        instruction_set: Option<String>,
+        /// The directory of the application data.
+        #[arg(long)]
+        app_data_dir: Option<String>,
     },
     /// Request the creation of a LibApp process
     #[cfg(feature = "libapp")]
@@ -673,12 +695,16 @@ impl SpawnPayloadParser {
                 target_sdk_version,
                 runtime_flags,
                 top_app,
+                instruction_set,
+                app_data_dir,
             } => Ok(SpawnPayload::AndroidNative {
                 package: package.as_str(),
                 start_seq: *start_seq,
                 target_sdk_version: *target_sdk_version,
                 runtime_flags: *runtime_flags,
                 top_app: *top_app,
+                instruction_set: instruction_set.as_deref(),
+                app_data_dir: app_data_dir.as_deref(),
             }),
             #[cfg(all(target_os = "android", feature = "android-native"))]
             SpawnPayloadParser::AndroidNativeSubspecies {
@@ -696,6 +722,8 @@ impl SpawnPayloadParser {
                 uid_gid_max,
                 reserved_address,
                 reserved_size,
+                instruction_set,
+                app_data_dir,
             } => Ok(SpawnPayload::AndroidNativeSubspecies {
                 target_sdk_version: *target_sdk_version,
                 runtime_flags: *runtime_flags,
@@ -711,6 +739,8 @@ impl SpawnPayloadParser {
                 uid_gid_max: *uid_gid_max,
                 reserved_address: *reserved_address,
                 reserved_size: *reserved_size,
+                instruction_set: instruction_set.as_deref(),
+                app_data_dir: app_data_dir.as_deref(),
             }),
             #[cfg(feature = "libapp")]
             SpawnPayloadParser::LibApp { path, args } => Ok(SpawnPayload::LibApp {

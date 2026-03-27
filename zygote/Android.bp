@@ -173,9 +173,6 @@ rust_test_host {
         "mock",
         "test",
     ],
-    test_options: {
-        unit_test: false,
-    },
 }
 
 rust_test_host {
@@ -189,6 +186,7 @@ rust_test_host {
         "librustix",
         "liblibc",
         "liblibtest_mimic",
+        "libzygote_core",
         "libzygote_sys",
         "libzygote_test",
     ],

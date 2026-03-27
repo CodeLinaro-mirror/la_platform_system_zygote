@@ -239,7 +239,7 @@ impl ProcStat {
 
 #[cfg(test)]
 mod test {
-    use crate::test::manage_test;
+    use zygote_core::test::manage_test;
 
     #[test]
     fn test_open_file_descriptors() {

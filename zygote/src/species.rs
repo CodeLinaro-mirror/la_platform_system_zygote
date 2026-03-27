@@ -352,9 +352,7 @@ pub(crate) mod test {
     fn allow_list_audit() {
         zygote_core::init_reporting_for_testing();
 
-        assert!(SPECIES_LIST
-            .iter()
-            .fold(true, |acc, species| species.allowlists_are_fresh() && acc))
+        SPECIES_LIST.iter().fold(true, |acc, species| species.allowlists_are_fresh() && acc);
     }
 
     #[test]

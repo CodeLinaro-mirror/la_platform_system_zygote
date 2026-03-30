@@ -173,6 +173,7 @@ rust_test_host {
         "mock",
         "test",
     ],
+    test_suites: ["general-tests"],
 }
 
 rust_test_host {
@@ -190,4 +191,5 @@ rust_test_host {
         "libzygote_sys",
         "libzygote_test",
     ],
+    test_suites: ["general-tests"],
 }

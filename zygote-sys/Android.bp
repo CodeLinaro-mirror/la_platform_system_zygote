@@ -64,4 +64,5 @@ rust_test_host {
         "libzygote_core",
         "libzygote_sys",
     ],
+    test_suites: ["general-tests"],
 }

@@ -26,6 +26,7 @@ rust_defaults {
     ],
     rustlibs: [
         "libarrayvec",
+        "libgoogletest_rust",
         "liblibc",
         "librand",
         "libstatic_assertions",

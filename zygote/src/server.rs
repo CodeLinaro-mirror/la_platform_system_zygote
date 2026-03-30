@@ -888,7 +888,7 @@ impl Server {
             return Break(Err(ClientError::MissingSpawnParams));
         };
 
-        let clone_args = sys::clone_args::new();
+        let clone_args = sys::CloneArgs::new();
 
         // SAFETY: This is called in a single-threaded context.
         //

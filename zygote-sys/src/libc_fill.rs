@@ -21,14 +21,20 @@ use core::ffi::{c_char, c_int, c_long, c_uint, c_void};
 use std::os::fd::RawFd;
 
 use libc::pid_t;
+use thiserror::Error;
+
+#[derive(Clone, Copy, Debug, Error)]
+pub enum CloneArgsError {
+    #[error("Stack argument was an empty slice")]
+    EmptyStack,
+}
 
 /// Arguments for calls to [`clone3`]
 ///
 /// See: `man clone`
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[allow(non_camel_case_types)]
 #[repr(C)]
-pub struct clone_args {
+pub struct CloneArgs {
     flags: u64,
     pidfd: u64,
     child_tid: u64,
@@ -42,9 +48,16 @@ pub struct clone_args {
     cgroup: u64,
 }
 
-impl Default for clone_args {
+impl Default for CloneArgs {
     /// Returns a set of arguments for `clone3` that emulates a call to `fork`
     fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl CloneArgs {
+    /// Create an empty set of clone arguments
+    pub fn new() -> Self {
         Self {
             flags: 0,
             pidfd: std::ptr::null_mut::<c_void>() as _,
@@ -59,44 +72,43 @@ impl Default for clone_args {
             cgroup: 0,
         }
     }
-}
-#[allow(dead_code)]
-impl clone_args {
-    /// Create an empty set of clone arguments
-    pub fn new() -> Self {
-        Self::default()
-    }
 
-    fn with_flags(mut self, flags: u64) -> Self {
+    /// Add flags to the argument set
+    pub fn with_flags(mut self, flags: u64) -> Self {
         self.flags |= flags;
         self
     }
 
-    fn with_pidfd(mut self, pidfd: &mut c_int) -> Self {
+    /// Add a pidfd and associated flag to the argument set
+    pub fn with_pidfd(mut self, pidfd: &mut c_int) -> Self {
         self.pidfd = pidfd as *mut _ as u64;
         self.flags |= libc::CLONE_PIDFD as u64;
         self
     }
 
-    fn with_child_tid(mut self, child_tid: &mut pid_t) -> Self {
+    /// Add a child tid and associated flag to the argument set
+    pub fn with_child_tid(mut self, child_tid: &mut pid_t) -> Self {
         self.child_tid = child_tid as *mut _ as u64;
         self.flags |= libc::CLONE_CHILD_SETTID as u64;
         self
     }
 
-    fn with_parent_tid(mut self, parent_tid: &mut pid_t) -> Self {
+    /// Add a parent tid and associated flag to the argument set
+    pub fn with_parent_tid(mut self, parent_tid: &mut pid_t) -> Self {
         self.parent_tid = parent_tid as *mut _ as u64;
         self.flags |= libc::CLONE_PARENT_SETTID as u64;
         self
     }
 
-    fn with_exit_signal(mut self, exit_signal: c_int) -> Self {
+    /// Add an exit signal to the argument set
+    pub fn with_exit_signal(mut self, exit_signal: c_int) -> Self {
         self.exit_signal = exit_signal as u64;
         self
     }
 
-    fn with_stack(mut self, stack: &mut [u8]) -> Result<Self, String> {
-        self.stack = stack.iter_mut().last().ok_or("Stack is empty")? as *mut _ as u64;
+    /// Add a stack and stack size to the argument set
+    pub fn with_stack(mut self, stack: &mut [u8]) -> Result<Self, CloneArgsError> {
+        self.stack = stack.iter_mut().last().ok_or(CloneArgsError::EmptyStack)? as *mut _ as u64;
         self.stack_size = stack.len() as u64;
         Ok(self)
     }
@@ -112,22 +124,24 @@ impl clone_args {
     /// that register.
     ///
     /// See: `man clone3`
-    unsafe fn with_tls(mut self, tls: u64) -> Self {
+    pub unsafe fn with_tls(mut self, tls: u64) -> Self {
         self.tls = tls;
         self.flags |= libc::CLONE_SETTLS as u64;
         self
     }
 
-    fn with_set_tid(mut self, set_tid: &mut [pid_t]) -> Self {
+    /// Add `tid` related fields (`set_tid`, `set_tid_size`).
+    pub fn with_set_tid(mut self, set_tid: &mut [pid_t]) -> Self {
         self.set_tid = set_tid.as_ptr() as u64;
         self.set_tid_size = set_tid.len() as u64;
         self
     }
 
+    /// Add a cgroup FD and associated flag to the argument set.
     // The type of [`libc::CLONE_INTO_CGROUP`] is platform dependent and
     // sometimes requires a cast.
     #[allow(clippy::unnecessary_cast)]
-    fn with_cgroup(mut self, cgroup_fd: RawFd) -> Self {
+    pub fn with_cgroup(mut self, cgroup_fd: RawFd) -> Self {
         self.cgroup = cgroup_fd as u64;
         self.flags |= libc::CLONE_INTO_CGROUP as u64;
         self
@@ -153,7 +167,7 @@ impl clone_args {
 /// See: `man clone3`
 #[cfg(not(target_os = "android"))]
 pub(crate) unsafe fn clone3(
-    cl_args: *const clone_args,
+    cl_args: *const CloneArgs,
     size: libc::size_t,
     child_fn: Option<unsafe extern "C" fn(*mut c_void) -> c_int>,
     arg: *mut c_void,
@@ -186,7 +200,7 @@ unsafe extern "C" {
     ///
     /// See: `man clone3`
     pub(crate) fn clone3(
-        cl_args: *const clone_args,
+        cl_args: *const CloneArgs,
         size: libc::size_t,
         child_fn: Option<unsafe extern "C" fn(*mut c_void) -> c_int>,
         arg: *mut c_void,

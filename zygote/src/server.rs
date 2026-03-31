@@ -18,7 +18,7 @@
 //! This executable can be used to preload and initialize resources before
 //! forking child processes.
 
-use std::{convert::Infallible, ffi::OsStr, os::fd::RawFd, path::Path};
+use std::{convert::Infallible, ffi::OsStr, os::fd::RawFd, path::Path, time::Instant};
 
 use arrayvec::ArrayVec;
 use libloading::os::unix::{Library, RTLD_GLOBAL, RTLD_NOW};
@@ -36,6 +36,18 @@ use zygote_messages::{
     self as messages, FromParcel, Message, MessageBuffer, SpawnParamsCommon, ToParcel,
     MESSAGE_BUFFER_SIZE,
 };
+
+#[derive(Debug, Clone, Copy)]
+struct TaggedMessageBuffer {
+    buffer: MessageBuffer,
+    arrival_time: Instant,
+}
+
+impl From<MessageBuffer> for TaggedMessageBuffer {
+    fn from(buffer: MessageBuffer) -> Self {
+        Self { buffer, arrival_time: Instant::now() }
+    }
+}
 use zygote_sys::{
     self as sys,
     procfs::{self, debug_assert_single_threaded, get_proc_fd_path, ProcStat},
@@ -632,14 +644,14 @@ impl Server {
         client_fd: RawFd,
     ) -> ServerControlResult<impl FnOnce() -> Infallible + use<>, ClientError> {
         let client_event_status = sys::try_until_would_block(
-            || sys::recvmsg::<MESSAGE_BUFFER_SIZE>(client_fd),
-            &mut |(readlen, message_buffer): (isize, MessageBuffer)| {
+            || sys::recvmsg::<TaggedMessageBuffer, MESSAGE_BUFFER_SIZE>(client_fd),
+            &mut |(readlen, tagged_buffer): (isize, TaggedMessageBuffer)| {
                 if readlen == 0 {
                     return Ok::<_, ClientError>(Break(ServerControl::PollContinue));
                 }
 
-                match Message::try_from_parcel(&message_buffer) {
-                    Ok(_) => match self.dispatch_message_handler(client_fd, message_buffer) {
+                match Message::try_from_parcel(&tagged_buffer.buffer) {
+                    Ok(_) => match self.dispatch_message_handler(client_fd, tagged_buffer) {
                         Continue => Ok(Continue),
                         Break(value) => Ok(Break(value?)),
                     },
@@ -765,9 +777,9 @@ impl Server {
     fn dispatch_message_handler(
         &mut self,
         fd: RawFd,
-        message_buffer: MessageBuffer,
+        tagged_buffer: TaggedMessageBuffer,
     ) -> LoopControl<ServerControlResult<impl FnOnce() -> Infallible + use<>, ClientError>> {
-        match Message::try_from_parcel(&message_buffer) {
+        match Message::try_from_parcel(&tagged_buffer.buffer) {
             Ok(message) => {
                 if cfg!(debug_assertions) {
                     info!(
@@ -798,12 +810,12 @@ impl Server {
 
                         Continue
                     }
-                    Message::Spawn { .. } => self.handle_message_spawn(fd, message_buffer),
+                    Message::Spawn { .. } => self.handle_message_spawn(fd, tagged_buffer.buffer),
                     Message::SpawnSubspecies { socket_path, .. } => self
                         .handle_message_spawn_subspecies(
                             fd,
                             socket_path.to_string(),
-                            message_buffer,
+                            tagged_buffer,
                         ),
                     Message::Stat => self.handle_message_stat(fd),
                     msg => {
@@ -1027,15 +1039,19 @@ impl Server {
         &mut self,
         fd: RawFd,
         socket_path: String,
-        message_buffer: MessageBuffer,
+        tagged_buffer: TaggedMessageBuffer,
     ) -> LoopControl<ServerControlResult<Thunk, ClientError>> {
         let re_init_data = self.species.gather_reinitialization_data();
         // Creating local copies avoids capturing additional references.
         let species: SpeciesRef = self.species;
 
-        self.handle_spawn(fd, message_buffer, move |server, spawn_params| {
-            let message =
-                Message::try_from_parcel(&message_buffer).expect("Verified message is now invalid");
+        self.handle_spawn(fd, tagged_buffer.buffer, move |server, spawn_params| {
+            let latency_ms = tagged_buffer.arrival_time.elapsed().as_millis() as i64;
+            let subspecies_name = spawn_params.process_name.as_deref().unwrap_or_default();
+            server.species.on_fork_subspecies(subspecies_name, latency_ms);
+
+            let message = Message::try_from_parcel(&tagged_buffer.buffer)
+                .expect("Verified message is now invalid");
             let spawn_payload =
                 message.get_spawn_payload().ok_or(ClientError::MissingSpawnPayload)?;
             child_process::re_initialize(species, re_init_data, &spawn_params, spawn_payload);

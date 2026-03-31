@@ -87,7 +87,8 @@ fn get_client_socket(socket_str: &String) -> Result<RawFd> {
 fn handle_command_transaction(builder: FlatBufferBuilder, client_socket: RawFd) -> Result<()> {
     sys::sendmsg(client_socket, builder.finished_data())?;
 
-    let (_, response_buffer) = sys::recvmsg::<{ messages::MESSAGE_BUFFER_SIZE }>(client_socket)?;
+    let (_, response_buffer) =
+        sys::recvmsg::<messages::MessageBuffer, { messages::MESSAGE_BUFFER_SIZE }>(client_socket)?;
 
     let response = Message::try_from_parcel(&response_buffer)?;
     match response {

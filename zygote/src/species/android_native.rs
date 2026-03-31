@@ -372,6 +372,17 @@ impl Species for App {
         }
     }
 
+    fn on_fork_subspecies(&self, subspecies_name: &str, latency_ms: i64) {
+        let atom =
+            statslog_native_zygote::native_subspecies_zygote_forked::NativeSubspeciesZygoteForked {
+                subspecies_name,
+                latency_ms,
+            };
+        if let Err(err) = atom.stats_write() {
+            log::error!("Error logging the NativeSubspeciesZygoteForked Atom: {err}");
+        }
+    }
+
     fn handle_sigchld(&self, pid: libc::pid_t, uid: libc::uid_t, status: c_int) {
         if let Ok(sock) = UnixDatagram::unbound()
             .and_then(|sock| sock.connect(UNSOLICITED_ZYGOTE_SOCKET_PATH).map(|_| sock))

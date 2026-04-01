@@ -1586,7 +1586,10 @@ pub fn readlink(path_name: &CStr) -> Result<CStringBuffer> {
 /// macro.
 ///
 /// See `man recvmsg` and `man readv`
-pub fn recvmsg<const BUFFER_SIZE: usize>(fd: RawFd) -> Result<(isize, [u8; BUFFER_SIZE])> {
+pub fn recvmsg<T, const BUFFER_SIZE: usize>(fd: RawFd) -> Result<(isize, T)>
+where
+    T: From<[u8; BUFFER_SIZE]>,
+{
     let mut buffer = [0; BUFFER_SIZE];
 
     // Usage of `mem::zeroed()` is required as implementations of `msghdr`
@@ -1606,7 +1609,7 @@ pub fn recvmsg<const BUFFER_SIZE: usize>(fd: RawFd) -> Result<(isize, [u8; BUFFE
     //         allocated inside this function.  The return value is checked and
     //         wrapped in a Result.
     retry_eintr!(check_failure(unsafe { libc::recvmsg(fd, &mut msghdr, 0) }))
-        .and_then(|retval| Ok((retval, buffer)))
+        .and_then(|retval| Ok((retval, buffer.into())))
 }
 
 /// A limited wrapper around [`libc::sendmsg`].

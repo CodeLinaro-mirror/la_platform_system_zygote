@@ -118,6 +118,9 @@ pub trait Species: std::fmt::Debug {
     /// A callback called when the zygote server in the parent process is being destroyed.
     fn on_server_destroy(&self) {}
 
+    /// A callback called after a process is forked in the parent process.
+    fn on_fork_subspecies(&self, _process_name: &str, _latency_ms: i64) {}
+
     /// Returns true if a peer socket path is allowed to be registered
     fn peer_socket_path_is_allowed(&self, name: &str) -> bool;
 

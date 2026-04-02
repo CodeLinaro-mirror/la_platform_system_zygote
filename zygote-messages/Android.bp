@@ -87,6 +87,9 @@ rust_defaults {
             ],
         },
     },
+    flags: [
+        "-A mismatched_lifetime_syntaxes",
+    ],
 }
 
 rust_library {

@@ -61,12 +61,14 @@ macro_rules! debug_assert_ok {
 pub(crate) mod arguments;
 pub(crate) mod child_process;
 pub mod config;
+
+#[cfg(any(test, feature = "test"))]
 pub mod file_descriptors;
+#[cfg(not(any(test, feature = "test")))]
+pub(crate) mod file_descriptors;
 
 pub mod server;
 pub mod species;
-#[cfg(any(test, feature = "test"))]
-pub mod test;
 
 #[unsafe(link_section = ".init_array")]
 #[used]

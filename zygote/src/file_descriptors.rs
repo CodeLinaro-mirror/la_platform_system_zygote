@@ -1087,7 +1087,7 @@ mod test {
     use zygote_sys::{self as sys, create_abstract_socket, create_bound_socket, AsCStr};
 
     use super::{FileDescriptorInfo, SocketAddress};
-    use crate::test::manage_test;
+    use zygote_core::test::manage_test;
     use zygote_sys::procfs::get_executable_path;
 
     #[test]
@@ -1120,19 +1120,19 @@ mod test {
                     FileDescriptorInfo::Fifo));
 
             // Test AbstractSocket
-            let abstract_socket_fd = create_abstract_socket(crate::test::SOCKET_NAME_1, libc::SOCK_DGRAM).unwrap();
+            let abstract_socket_fd = create_abstract_socket(zygote_core::test::SOCKET_NAME_1, libc::SOCK_DGRAM).unwrap();
             let info = FileDescriptorInfo::try_from(abstract_socket_fd).unwrap();
             assert!(
                 matches!(
                     info,
-                    FileDescriptorInfo::BoundSocket(SocketAddress::Abstract(name)) if name.to_string() == crate::test::SOCKET_NAME_1));
+                    FileDescriptorInfo::BoundSocket(SocketAddress::Abstract(name)) if name.to_string() == zygote_core::test::SOCKET_NAME_1));
 
             // Test BoundSocket
-            let bound_socket_fd = create_bound_socket(crate::test::SOCKET_PATH_1, libc::SOCK_DGRAM).unwrap();
+            let bound_socket_fd = create_bound_socket(zygote_core::test::SOCKET_PATH_1, libc::SOCK_DGRAM).unwrap();
             assert!(
                 matches!(
                     FileDescriptorInfo::try_from(bound_socket_fd).unwrap(),
-                    FileDescriptorInfo::BoundSocket(SocketAddress::Path(path)) if path.to_string() == crate::test::SOCKET_PATH_1));
+                    FileDescriptorInfo::BoundSocket(SocketAddress::Path(path)) if path.to_string() == zygote_core::test::SOCKET_PATH_1));
 
             sys::close(pipe0).unwrap();
             sys::close(pipe1).unwrap();

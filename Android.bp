@@ -37,7 +37,17 @@ phony {
         "zygote_launch",
         "zygote_messages_unit_tests",
         "zygote_next",
+        "zygote_host_tests",
+    ],
+}
+
+phony {
+    name: "zygote_host_tests",
+    required: [
         "zygote_next_unit_tests",
         "zygote_next_integration_test_fd_no_panic",
+        "zygote_core_unit_tests",
+        "zygote_messages_unit_tests",
+        "zygote_sys_unit_tests",
     ],
 }

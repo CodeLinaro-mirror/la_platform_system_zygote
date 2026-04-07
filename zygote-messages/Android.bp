@@ -119,4 +119,5 @@ rust_test_host {
     rustlibs: [
         "libzygote_messages_test",
     ],
+    test_suites: ["general-tests"],
 }

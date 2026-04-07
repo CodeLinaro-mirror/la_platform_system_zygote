@@ -17,4 +17,4 @@
 #![allow(missing_docs)]
 #![allow(unused)]
 
-include!(concat!(env!("OUT_DIR"), "/statslog_native_zygote.rs"));
+include!(concat!(env!("OUT_DIR"), "/zygote_statslog.rs"));

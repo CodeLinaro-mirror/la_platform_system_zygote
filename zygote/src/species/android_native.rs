@@ -139,6 +139,7 @@ pub struct ReInitData {
 pub struct App;
 
 impl Species for App {
+
     fn bound_abstract_socket_is_allowed(&self, _name: &str) -> bool {
         false
     }
@@ -147,8 +148,8 @@ impl Species for App {
         false
     }
 
-    fn peer_socket_path_is_allowed(&self, path: &str) -> bool {
-        ALLOWED_SOCKET_PATHS.iter().contains(path)
+    fn file_is_allowed(&self, path: &CStr) -> bool {
+        ALLOWED_FILE_PATHS.iter().contains(path)
     }
 
     fn gather_reinitialization_data(&self) -> super::ReInitWrapper {
@@ -158,28 +159,6 @@ impl Species for App {
             // SAFETY: This is called in a single-threaded context
             fds_error_level: unsafe { android::process::fdsan_get_error_level() },
         })
-    }
-
-    fn get_socket_env_var_prefix(&self) -> &'static str {
-        "ANDROID_SOCKET_"
-    }
-
-    fn is_spawn_payload_type(&self, message: &messages::SpawnPayload) -> bool {
-        matches!(
-            message,
-            SpawnPayload::AndroidNative { .. } | SpawnPayload::AndroidNativeSubspecies { .. }
-        )
-    }
-
-    fn file_is_allowed(&self, path: &CStr) -> bool {
-        ALLOWED_FILE_PATHS.iter().contains(path)
-    }
-
-    fn sync_fd_state(&self) {
-        // We need to call `__android_log_close` to close the logger FDs to sync the internal state
-        // of LogdSocket.
-        // c.f. https://cs.android.com/android/platform/superproject/main/+/main:system/logging/liblog/logd_writer.cpp;l=57
-        sys::android::log_close();
     }
 
     fn gestate(&self, spawn_params: &SpawnParamsCommon, spawn_payload: &SpawnPayload) -> ! {
@@ -208,52 +187,81 @@ impl Species for App {
         }
     }
 
-    #[tracing::instrument(skip_all)]
-    fn speciate(&self, payload: &SpawnPayload) {
-        let SpawnPayload::AndroidNativeSubspecies {
-            target_sdk_version,
-            runtime_flags,
-            library_path,
-            library_dirs,
-            permitted_library_paths,
-            shared,
-            zip_path,
-            native_shared_lib_path,
-            preload_func,
-            uid_gid_min,
-            uid_gid_max,
-        } = payload
-        else {
-            panic!("Invalid spawn payload for species {}: {:?}", self.name(), payload);
-        };
-        // We install this seccomp filter here and not in `set_seccomp_filters()` since a
-        // `setresuid(2)` call follows the `set_seccomp_filters()` call, and the specified UID is
-        // not in [uid_gid_min, uid_gid_max].
-        android::process::install_setuidgid_seccomp_filter(*uid_gid_min, *uid_gid_max);
-        app_process_init(*target_sdk_version, *runtime_flags);
-        // SAFETY: We trust that library name and the namespace parameters are valid, and
-        //         the `preload_func` has the correct signature (takes no arguments, returns
-        //         nothing).
-        unsafe {
-            preload_lib(
-                library_path,
-                library_dirs,
-                permitted_library_paths,
-                *target_sdk_version,
-                *shared,
-                zip_path,
-                native_shared_lib_path,
-                *preload_func,
-            );
-        };
+    fn get_file_action(&self, path: &CStr) -> Option<FDAction> {
+        ALLOWED_FILE_PATHS.iter().find(|entry| entry.data == path).map(|entry| entry.action)
     }
 
     fn get_peer_socket_action(&self, path: &str) -> Option<FDAction> {
         ALLOWED_SOCKET_PATHS.iter().find(|entry| entry.data == path).map(|entry| entry.action)
     }
 
-    fn get_file_action(&self, path: &CStr) -> Option<FDAction> {
-        ALLOWED_FILE_PATHS.iter().find(|entry| entry.data == path).map(|entry| entry.action)
+    fn get_socket_env_var_prefix(&self) -> &'static str {
+        "ANDROID_SOCKET_"
+    }
+
+    fn handle_sigchld(&self, pid: libc::pid_t, uid: libc::uid_t, status: c_int) {
+        if let Ok(sock) = UnixDatagram::unbound()
+            .and_then(|sock| sock.connect(UNSOLICITED_ZYGOTE_SOCKET_PATH).map(|_| sock))
+        {
+            let data = UnsolicitedZygoteMessageSigChld {
+                header: UnsolicitedZygoteMessageHeader {
+                    typ: UnsolicitedZygoteMessageTypes::SigChld,
+                },
+                payload: UnsolicitedZygoteMessagePayload { pid, uid, status },
+            };
+            log::debug!("about to send sigchld status to the unsolicited socket {:?}", data);
+            if let Err(e) = sock.send(data.as_bytes()) {
+                log::error!("Failed to send sigchld status to the unsolicited socket: {e}");
+            }
+        }
+    }
+
+    fn is_spawn_payload_type(&self, message: &messages::SpawnPayload) -> bool {
+        matches!(
+            message,
+            SpawnPayload::AndroidNative { .. } | SpawnPayload::AndroidNativeSubspecies { .. }
+        )
+    }
+
+    fn on_fork_subspecies(&self, subspecies_name: &str, latency_ms: i64) {
+        let atom =
+            zygote_statslog::native_subspecies_zygote_forked::NativeSubspeciesZygoteForked {
+                subspecies_name,
+                latency_ms,
+            };
+        if let Err(err) = atom.stats_write() {
+            log::error!("Error logging the NativeSubspeciesZygoteForked Atom: {err}");
+        }
+    }
+
+    fn on_server_destroy(&self) {
+        if let Err(e) =
+            android::system_properties::write("zygote.zygote_next.server_ready", "false")
+        {
+            log::error!("Failed to set zygote.zygote_next.server_ready: {e}");
+        }
+    }
+
+    fn on_server_ready(&self) {
+        if let Err(e) = android::system_properties::write("zygote.zygote_next.server_ready", "true")
+        {
+            log::error!("Failed to set zygote.zygote_next.server_ready: {e}");
+        }
+    }
+
+    fn on_start(&self) {
+        let atom = zygote_statslog::native_zygote_started::NativeZygoteStarted {};
+        if let Err(err) = atom.stats_write() {
+            log::error!("Error logging the NativeZygoteStarted Atom: {err}");
+        }
+
+        // Read the `ro.debuggable` property and cache it while the process is still allowed to read
+        // the value.
+        get_or_init_debuggable();
+    }
+
+    fn peer_socket_path_is_allowed(&self, path: &str) -> bool {
+        ALLOWED_SOCKET_PATHS.iter().contains(path)
     }
 
     fn re_initialize_epilogue(
@@ -352,62 +360,55 @@ impl Species for App {
         }
     }
 
+    #[tracing::instrument(skip_all)]
+    fn speciate(&self, payload: &SpawnPayload) {
+        let SpawnPayload::AndroidNativeSubspecies {
+            target_sdk_version,
+            runtime_flags,
+            library_path,
+            library_dirs,
+            permitted_library_paths,
+            shared,
+            zip_path,
+            native_shared_lib_path,
+            preload_func,
+            uid_gid_min,
+            uid_gid_max,
+        } = payload
+        else {
+            panic!("Invalid spawn payload for species {}: {:?}", self.name(), payload);
+        };
+        // We install this seccomp filter here and not in `set_seccomp_filters()` since a
+        // `setresuid(2)` call follows the `set_seccomp_filters()` call, and the specified UID is
+        // not in [uid_gid_min, uid_gid_max].
+        android::process::install_setuidgid_seccomp_filter(*uid_gid_min, *uid_gid_max);
+        app_process_init(*target_sdk_version, *runtime_flags);
+        // SAFETY: We trust that library name and the namespace parameters are valid, and
+        //         the `preload_func` has the correct signature (takes no arguments, returns
+        //         nothing).
+        unsafe {
+            preload_lib(
+                library_path,
+                library_dirs,
+                permitted_library_paths,
+                *target_sdk_version,
+                *shared,
+                zip_path,
+                native_shared_lib_path,
+                *preload_func,
+            );
+        };
+    }
+
+    fn sync_fd_state(&self) {
+        // We need to call `__android_log_close` to close the logger FDs to sync the internal state
+        // of LogdSocket.
+        // c.f. https://cs.android.com/android/platform/superproject/main/+/main:system/logging/liblog/logd_writer.cpp;l=57
+        sys::android::log_close();
+    }
+
     fn tag(&self) -> SpeciesTag {
         SpeciesTag::AndroidNative
-    }
-
-    fn on_start(&self) {
-        let atom = statslog_native_zygote::native_zygote_started::NativeZygoteStarted {};
-        if let Err(err) = atom.stats_write() {
-            log::error!("Error logging the NativeZygoteStarted Atom: {err}");
-        }
-
-        // Read the `ro.debuggable` property and cache it while the process is still allowed to read
-        // the value.
-        get_or_init_debuggable();
-    }
-
-    fn on_server_ready(&self) {
-        if let Err(e) = android::system_properties::write("zygote.zygote_next.server_ready", "true")
-        {
-            log::error!("Failed to set zygote.zygote_next.server_ready: {e}");
-        }
-    }
-
-    fn on_server_destroy(&self) {
-        if let Err(e) =
-            android::system_properties::write("zygote.zygote_next.server_ready", "false")
-        {
-            log::error!("Failed to set zygote.zygote_next.server_ready: {e}");
-        }
-    }
-
-    fn on_fork_subspecies(&self, subspecies_name: &str, latency_ms: i64) {
-        let atom =
-            statslog_native_zygote::native_subspecies_zygote_forked::NativeSubspeciesZygoteForked {
-                subspecies_name,
-                latency_ms,
-            };
-        if let Err(err) = atom.stats_write() {
-            log::error!("Error logging the NativeSubspeciesZygoteForked Atom: {err}");
-        }
-    }
-
-    fn handle_sigchld(&self, pid: libc::pid_t, uid: libc::uid_t, status: c_int) {
-        if let Ok(sock) = UnixDatagram::unbound()
-            .and_then(|sock| sock.connect(UNSOLICITED_ZYGOTE_SOCKET_PATH).map(|_| sock))
-        {
-            let data = UnsolicitedZygoteMessageSigChld {
-                header: UnsolicitedZygoteMessageHeader {
-                    typ: UnsolicitedZygoteMessageTypes::SigChld,
-                },
-                payload: UnsolicitedZygoteMessagePayload { pid, uid, status },
-            };
-            log::debug!("about to send sigchld status to the unsolicited socket {:?}", data);
-            if let Err(e) = sock.send(data.as_bytes()) {
-                log::error!("Failed to send sigchld status to the unsolicited socket: {e}");
-            }
-        }
     }
 
     //

@@ -176,11 +176,6 @@ pub trait Species: std::fmt::Debug {
     fn name(&self) -> &'static str {
         self.tag().name()
     }
-
-    /// A simple test to check of a provided path string is absolute or not.
-    fn path_is_absolute(&self, path_str: &str) -> bool {
-        path_str.starts_with("/") && !path_str.contains("/../")
-    }
 }
 
 /// A reference type for a statically allocated Species VTable.
@@ -356,14 +351,14 @@ pub(crate) mod test {
     }
 
     #[test]
-    fn test_date_is_fresh_today() {
+    fn date_is_fresh_today() {
         let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
         let freshness: Result<DateFreshness, _> = today.as_str().try_into();
         assert!(matches!(freshness, Ok(DateFreshness::Fresh)));
     }
 
     #[test]
-    fn test_date_is_fresh_recent() {
+    fn date_is_fresh_recent() {
         let recent_date =
             (chrono::Utc::now() - chrono::TimeDelta::days(10)).format("%Y-%m-%d").to_string();
         let freshness: Result<DateFreshness, _> = recent_date.as_str().try_into();
@@ -371,7 +366,7 @@ pub(crate) mod test {
     }
 
     #[test]
-    fn test_date_is_stale() {
+    fn date_is_stale() {
         let old_date = (chrono::Utc::now() - chrono::TimeDelta::days(ALLOWLIST_AUDIT_DAYS_STALE))
             .format("%Y-%m-%d")
             .to_string();
@@ -380,7 +375,7 @@ pub(crate) mod test {
     }
 
     #[test]
-    fn test_date_is_at_freshness_boundary() {
+    fn date_is_at_freshness_boundary() {
         let just_fresh_date = (chrono::Utc::now()
             - chrono::TimeDelta::days(ALLOWLIST_AUDIT_DAYS_WARN - 1))
         .format("%Y-%m-%d")
@@ -404,7 +399,7 @@ pub(crate) mod test {
     }
 
     #[test]
-    fn test_date_is_fresh_panics_on_invalid_date() {
+    fn date_is_fresh_panics_on_invalid_date() {
         let freshness: Result<DateFreshness, _> = "invalid-date".try_into();
         assert!(freshness.is_err());
     }

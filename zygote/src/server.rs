@@ -61,7 +61,7 @@ const BUFFER_SIZE_EPOLL_EVENTS: usize = 32;
 const SERVER_SOCKET_BACKLOG: core::ffi::c_int = 10;
 
 #[repr(i8)]
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
 enum EpollTag {
     Client = 0,
     Server = 1,
@@ -1221,5 +1221,36 @@ impl Drop for Server {
                 sys::build_sigset(Self::blocked_signals()).expect("Failed to build signal set");
             sys::sigprocmask(libc::SIG_UNBLOCK, &sigset).expect("Failed to unset signal mask");
         }
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+
+    #[test]
+    fn epoll_data_packing() {
+        let fd: RawFd = 42;
+
+        for tag in [EpollTag::Client, EpollTag::Server, EpollTag::Signal] {
+            let data = EpollData::new(fd, tag);
+            let packed: u64 = data.into();
+
+            // Verify low 32 bits are the FD
+            assert_eq!(packed as u32, fd as u32);
+            // Verify high bits are the tag
+            assert_eq!((packed >> 32) as i8, tag as i8);
+
+            let unpacked = EpollData::try_from(packed).expect("Failed to unpack EpollData");
+            assert_eq!(unpacked.fd, fd);
+            assert_eq!(unpacked.class, tag);
+        }
+    }
+
+    #[test]
+    fn epoll_data_invalid_tag() {
+        let invalid_packed: u64 = 0x0F00000000; // Tag 15
+        let result = EpollData::try_from(invalid_packed);
+        assert!(result.is_err());
     }
 }

@@ -149,3 +149,71 @@ impl Server {
         }
     }
 }
+
+#[cfg(test)]
+mod test {
+    use super::*;
+    use crate::species::mock::Turtle;
+
+    #[test]
+    fn server_to_spawn_params() {
+        let server = Server {
+            log_level: log::LevelFilter::Warn,
+            trace_level: tracing::level_filters::LevelFilter::INFO,
+            name: "test-zygote".to_string(),
+            preload_gid: Some(1000),
+            preload_libraries: vec!["libtest.so".to_string()],
+            preload_uid: Some(1000),
+            socket: None,
+            species: &Turtle,
+            uid: Some(2000),
+            gid: Some(2000),
+            process_name: Some("test-process".to_string()),
+            priority_initial: Some(-10),
+            priority_final: Some(5),
+            secondary_groups: vec![1001, 1002],
+            arg_buf_padding: None,
+        };
+
+        let params = server.to_spawn_params();
+
+        assert_eq!(params.uid, Some(2000));
+        assert_eq!(params.gid, Some(2000));
+        assert_eq!(params.process_name, Some("test-process".to_string()));
+        assert_eq!(params.priority_initial, Some(-10));
+        assert_eq!(params.priority_final, Some(5));
+        assert_eq!(params.secondary_groups.len(), 2);
+        assert!(params.secondary_groups.contains(&1001));
+        assert!(params.secondary_groups.contains(&1002));
+    }
+
+    #[test]
+    fn server_to_spawn_params_empty() {
+        let server = Server {
+            log_level: log::LevelFilter::Warn,
+            trace_level: tracing::level_filters::LevelFilter::INFO,
+            name: "test-zygote".to_string(),
+            preload_gid: None,
+            preload_libraries: vec![],
+            preload_uid: None,
+            socket: None,
+            species: &Turtle,
+            uid: None,
+            gid: None,
+            process_name: None,
+            priority_initial: None,
+            priority_final: None,
+            secondary_groups: vec![],
+            arg_buf_padding: None,
+        };
+
+        let params = server.to_spawn_params();
+
+        assert_eq!(params.uid, None);
+        assert_eq!(params.gid, None);
+        assert_eq!(params.process_name, None);
+        assert_eq!(params.priority_initial, None);
+        assert_eq!(params.priority_final, None);
+        assert!(params.secondary_groups.is_empty());
+    }
+}

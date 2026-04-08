@@ -1084,15 +1084,20 @@ impl FileDescriptorRegistry {
 mod test {
     use std::{fs::File, os::fd::AsRawFd};
 
-    use zygote_sys::{self as sys, create_abstract_socket, create_bound_socket, AsCStr};
-
-    use super::{FileDescriptorInfo, SocketAddress};
     use zygote_core::test::manage_test;
-    use zygote_sys::procfs::get_executable_path;
+    use zygote_sys::{
+        self as sys, create_abstract_socket, create_bound_socket, procfs::get_executable_path,
+        AsCStr,
+    };
+
+    use crate::{
+        file_descriptors::{FileDescriptorInfo, FileDescriptorRegistry, SocketAddress},
+        species::mock::Turtle,
+    };
 
     #[test]
     #[rustfmt::skip]
-    fn test_file_descriptor_info() {
+    fn file_descriptor_info() {
         manage_test(|| {
             // Test stdin
             assert!(
@@ -1139,5 +1144,36 @@ mod test {
             sys::close(abstract_socket_fd).unwrap();
             sys::close(bound_socket_fd).unwrap();
         });
+    }
+
+    #[test]
+    fn registry_allow_lists() {
+        let mut registry = FileDescriptorRegistry::new(&Turtle).expect("Failed to create registry");
+
+        // Test allow_file
+        let file_path = "/test/allowed/file".to_string();
+        registry.allow_file(file_path.clone());
+        assert!(registry.allowed_file_paths.contains(&file_path));
+
+        // Test allow_abstract_socket
+        let socket_name = "test_abstract_socket".to_string();
+        registry.allow_abstract_socket(socket_name.clone());
+        assert!(registry.allowed_socket_names.contains(&socket_name));
+        assert!(registry.bound_abstract_socket_is_allowed(&socket_name));
+
+        // Test allow_bound_socket
+        let socket_path = "/test/bound/socket".to_string();
+        registry.allow_bound_socket(socket_path.clone());
+        assert!(registry.allowed_socket_paths.contains(&socket_path));
+    }
+
+    #[test]
+    fn registry_initial_state() {
+        let registry = FileDescriptorRegistry::new(&Turtle).unwrap();
+        // Stdio should be registered
+        assert_eq!(registry.data.len(), 3);
+        assert_eq!(registry.data[0].fd, 0);
+        assert_eq!(registry.data[1].fd, 1);
+        assert_eq!(registry.data[2].fd, 2);
     }
 }

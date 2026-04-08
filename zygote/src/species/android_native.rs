@@ -139,7 +139,6 @@ pub struct ReInitData {
 pub struct App;
 
 impl Species for App {
-
     fn bound_abstract_socket_is_allowed(&self, _name: &str) -> bool {
         false
     }
@@ -224,11 +223,10 @@ impl Species for App {
     }
 
     fn on_fork_subspecies(&self, subspecies_name: &str, latency_ms: i64) {
-        let atom =
-            zygote_statslog::native_subspecies_zygote_forked::NativeSubspeciesZygoteForked {
-                subspecies_name,
-                latency_ms,
-            };
+        let atom = zygote_statslog::native_subspecies_zygote_forked::NativeSubspeciesZygoteForked {
+            subspecies_name,
+            latency_ms,
+        };
         if let Err(err) = atom.stats_write() {
             log::error!("Error logging the NativeSubspeciesZygoteForked Atom: {err}");
         }

@@ -16,12 +16,12 @@
 //! Implementation of the Species trait for Android Native Applications.
 
 use core::ffi::{c_int, CStr};
-use std::os::unix::net::UnixDatagram;
+use std::{num::NonZeroUsize, os::unix::net::UnixDatagram};
 
 use itertools::Itertools;
 
 use native_activity_thread::{
-    app_process_init, get_or_init_debuggable, preload_lib, run_native_activity_thread,
+    app_process_init, get_or_init_debuggable, preload_lib, run_native_activity_thread, RelroInfo,
 };
 use processgroup::{
     processgroup::{cgroup, drop_task_profiles_resource_caching},
@@ -372,6 +372,9 @@ impl Species for App {
             preload_func,
             uid_gid_min,
             uid_gid_max,
+            reserved_address,
+            reserved_size,
+            library_relro_path,
         } = payload
         else {
             panic!("Invalid spawn payload for species {}: {:?}", self.name(), payload);
@@ -381,6 +384,16 @@ impl Species for App {
         // not in [uid_gid_min, uid_gid_max].
         android::process::install_setuidgid_seccomp_filter(*uid_gid_min, *uid_gid_max);
         app_process_init(*target_sdk_version, *runtime_flags);
+
+        let relro_info = match (
+            NonZeroUsize::new(*reserved_address as usize),
+            NonZeroUsize::new(*reserved_size as usize),
+            *library_relro_path,
+        ) {
+            (Some(addr), Some(size), Some(path)) => RelroInfo::new(addr, size, path).ok(),
+            _ => None,
+        };
+
         // SAFETY: We trust that library name and the namespace parameters are valid, and
         //         the `preload_func` has the correct signature (takes no arguments, returns
         //         nothing).
@@ -394,6 +407,7 @@ impl Species for App {
                 zip_path,
                 native_shared_lib_path,
                 *preload_func,
+                relro_info,
             );
         };
     }

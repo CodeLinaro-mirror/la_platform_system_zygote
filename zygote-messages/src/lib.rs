@@ -482,6 +482,9 @@ pub enum SpawnPayload<'a> {
         /// Path to the library to load
         #[marshal(packed)]
         library_path: &'a str,
+        /// Path to the RELRO file
+        #[marshal(packed)]
+        library_relro_path: Option<&'a str>,
         /// Directories to search for libraries
         #[marshal(packed)]
         library_dirs: &'a str,
@@ -503,6 +506,10 @@ pub enum SpawnPayload<'a> {
         uid_gid_min: u32,
         /// Maximum UID/GID for the subspecies zygote's UID/GID range
         uid_gid_max: u32,
+        /// Reserved address for the subspecies library
+        reserved_address: u64,
+        /// Reserved size for the subspecies library
+        reserved_size: u64,
     },
     /// Spawn data for [`species::lib_app::App`]
     #[cfg(feature = "libapp")]
@@ -609,6 +616,9 @@ pub enum SpawnPayloadParser {
         /// Path to the library to load
         #[arg(long, required(true))]
         library_path: String,
+        /// Path to the RELRO file
+        #[arg(long)]
+        library_relro_path: Option<String>,
         /// Directories to search for libraries
         #[arg(long)]
         library_dirs: String,
@@ -633,6 +643,12 @@ pub enum SpawnPayloadParser {
         /// Maximum UID/GID for the subspecies zygote's UID/GID range
         #[arg(long)]
         uid_gid_max: u32,
+        /// Reserved address for the library
+        #[arg(long)]
+        reserved_address: u64,
+        /// Reserved size for the library
+        #[arg(long)]
+        reserved_size: u64,
     },
     /// Request the creation of a LibApp process
     #[cfg(feature = "libapp")]
@@ -676,6 +692,7 @@ impl SpawnPayloadParser {
                 target_sdk_version,
                 runtime_flags,
                 library_path,
+                library_relro_path,
                 library_dirs,
                 permitted_library_paths,
                 shared,
@@ -684,10 +701,13 @@ impl SpawnPayloadParser {
                 preload_func,
                 uid_gid_min,
                 uid_gid_max,
+                reserved_address,
+                reserved_size,
             } => Ok(SpawnPayload::AndroidNativeSubspecies {
                 target_sdk_version: *target_sdk_version,
                 runtime_flags: *runtime_flags,
                 library_path: library_path.as_str(),
+                library_relro_path: library_relro_path.as_deref(),
                 library_dirs: library_dirs.as_str(),
                 permitted_library_paths: permitted_library_paths.as_str(),
                 shared: *shared,
@@ -696,6 +716,8 @@ impl SpawnPayloadParser {
                 preload_func: preload_func.as_deref(),
                 uid_gid_min: *uid_gid_min,
                 uid_gid_max: *uid_gid_max,
+                reserved_address: *reserved_address,
+                reserved_size: *reserved_size,
             }),
             #[cfg(feature = "libapp")]
             SpawnPayloadParser::LibApp { path, args } => Ok(SpawnPayload::LibApp {

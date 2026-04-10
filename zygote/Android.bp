@@ -193,3 +193,28 @@ rust_test_host {
     ],
     test_suites: ["general-tests"],
 }
+
+rust_test_host {
+    name: "zygote_next_integration_test_server",
+    defaults: ["zygote_defaults"],
+    srcs: [
+        "tests/server.rs",
+    ],
+    rustlibs: [
+        "libanyhow",
+        "liblibc",
+        "libtempfile",
+        "libzygote_core",
+        "libzygote_sys",
+        "libzygote_test",
+    ],
+    data_bins: [
+        "zygote_next",
+        "zygote_cli",
+        "zygote_launch",
+    ],
+    data_libs: [
+        "libmemmark",
+    ],
+    test_suites: ["general-tests"],
+}

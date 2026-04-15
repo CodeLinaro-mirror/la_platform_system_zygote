@@ -59,11 +59,14 @@ fn wait_for_server(socket_path: &Path) -> Result<()> {
     let start_time = std::time::Instant::now();
 
     loop {
-        let client_socket = sys::socket(libc::AF_UNIX, libc::SOCK_SEQPACKET, 0)?;
-
-        if socket_path.exists() && sys::connect(client_socket, &socket_addr).is_ok() {
+        if socket_path.exists() {
+            let client_socket = sys::socket(libc::AF_UNIX, libc::SOCK_SEQPACKET, 0)?;
+            let connect_result = sys::connect(client_socket, &socket_addr);
             sys::close(client_socket)?;
-            return Ok(());
+
+            if connect_result.is_ok() {
+                return Ok(());
+            }
         }
 
         if start_time.elapsed() > SERVER_START_TIMEOUT {

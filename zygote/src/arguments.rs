@@ -25,7 +25,6 @@ pub(crate) struct Argv0Ptr {
     pub(crate) argv0: *mut c_char,
 }
 
-#[allow(dead_code)]
 impl Argv0Ptr {
     /// # Safety
     /// Users must ensure that `argv0` is a valid unique pointer to "argv[0]" prepared by the C

@@ -32,6 +32,9 @@ phony {
         "libzygote_sys",
         "libzygote_messages",
         "libzygote_test",
+        "libzygote_species_mock",
+        "libzygote_species_libapp",
+        "libzygote_species_android_native",
         "zygote_core_unit_tests",
         "zygote_cli",
         "zygote_launch",
@@ -46,6 +49,7 @@ phony {
     required: [
         "zygote_next_unit_tests",
         "zygote_next_integration_test_fd_no_panic",
+        "zygote_next_integration_test_server",
         "zygote_core_unit_tests",
         "zygote_messages_unit_tests",
         "zygote_sys_unit_tests",

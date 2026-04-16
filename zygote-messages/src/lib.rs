@@ -45,7 +45,6 @@ pub const MESSAGE_BUFFER_INIT: [u8; MESSAGE_BUFFER_SIZE] = [0; MESSAGE_BUFFER_SI
 pub type MessageBuffer = [u8; MESSAGE_BUFFER_SIZE];
 
 /// The maximum size for buffers holding message arguments.
-#[allow(dead_code)]
 const MESSAGE_ARG_BUFFER_MAX: usize = 32;
 
 /// Possible errors when handling Zygote Messages
@@ -146,7 +145,6 @@ fn unmarshal_capability_flags(cap: &RawCap) -> Option<CapabilityFlags> {
     }
 }
 
-#[cfg(feature = "libapp")]
 fn unmarshal_libapp_args<'a>(
     args: &flatbuffers::Vector<'a, flatbuffers::ForwardsUOffset<&'a str>>,
 ) -> ArrayVec<&'a str, { MESSAGE_ARG_BUFFER_MAX }> {
@@ -512,7 +510,6 @@ pub enum SpawnPayload<'a> {
         reserved_size: u64,
     },
     /// Spawn data for [`species::lib_app::App`]
-    #[cfg(feature = "libapp")]
     #[inner_type_name = "SpawnLibApp"]
     LibApp {
         /// Path to the shared library to load

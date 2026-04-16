@@ -19,9 +19,9 @@ use core::ffi::CStr;
 
 use itertools::Itertools;
 
-use crate::{
+use zygote::{
     file_descriptors::Action as FDAction,
-    species::{AllowListEntry, Species, SpeciesTag},
+    species::{AllowListEntry, Species, SpeciesPtr},
 };
 use zygote_messages::{self as messages, SpawnParamsCommon, SpawnPayload};
 
@@ -44,7 +44,10 @@ static ALLOWED_SOCKET_PATHS: &[AllowListEntry<str>] = &[
 ///
 /// See: https://en.wikipedia.org/wiki/Mock_Turtle
 #[derive(Debug)]
-pub struct Turtle;
+pub struct Turtle {
+    /// A dummy field used to ensure that species can contain data.
+    foo: u32,
+}
 
 impl Species for Turtle {
     fn bound_abstract_socket_is_allowed(&self, name: &str) -> bool {
@@ -55,20 +58,20 @@ impl Species for Turtle {
         ALLOWED_SOCKET_PATHS.iter().contains(path)
     }
 
+    fn capture_reinitialization_data(&mut self) {
+        // Nothing to do here
+    }
+
+    fn clone(&self) -> SpeciesPtr {
+        Box::new(Self { foo: self.foo })
+    }
+
     fn file_is_allowed(&self, path: &CStr) -> bool {
         ALLOWED_FILE_PATHS.iter().contains(path)
     }
 
-    fn gather_reinitialization_data(&self) -> super::ReInitWrapper {
-        super::ReInitWrapper::Mock
-    }
-
     fn get_file_action(&self, path: &CStr) -> Option<FDAction> {
         ALLOWED_FILE_PATHS.iter().find(|entry| entry.data == path).map(|entry| entry.action)
-    }
-
-    fn sync_fd_state(&self) {
-        // Nothing to do here
     }
 
     fn gestate(&self, _spawn_params: &SpawnParamsCommon, spawn_payload: &SpawnPayload) -> ! {
@@ -80,23 +83,23 @@ impl Species for Turtle {
         }
     }
 
+    fn get_peer_socket_action(&self, path: &str) -> Option<FDAction> {
+        ALLOWED_SOCKET_PATHS.iter().find(|entry| entry.data == path).map(|entry| entry.action)
+    }
+
     fn is_spawn_payload_type(&self, message: &messages::SpawnPayload) -> bool {
         matches!(message, SpawnPayload::Mock { .. })
+    }
+
+    fn name(&self) -> &'static str {
+        "turtle"
     }
 
     fn peer_socket_path_is_allowed(&self, path: &str) -> bool {
         ALLOWED_SOCKET_PATHS.iter().any(|entry| entry.data == path)
     }
 
-    fn get_peer_socket_action(&self, path: &str) -> Option<FDAction> {
-        ALLOWED_SOCKET_PATHS.iter().find(|entry| entry.data == path).map(|entry| entry.action)
-    }
-
-    fn re_initialize_epilogue(
-        &self,
-        _spawn_params: &SpawnParamsCommon,
-        _re_init_data: &super::ReInitWrapper,
-    ) {
+    fn re_initialize_epilogue(&self, _spawn_params: &SpawnParamsCommon) {
         // Nothing to do here
     }
 
@@ -104,7 +107,6 @@ impl Species for Turtle {
         &self,
         _spawn_params: &SpawnParamsCommon,
         _spawn_payload: &SpawnPayload,
-        _re_init_data: &super::ReInitWrapper,
     ) {
         // Nothing to do here
     }
@@ -117,8 +119,8 @@ impl Species for Turtle {
         // Nothing to do here
     }
 
-    fn tag(&self) -> SpeciesTag {
-        SpeciesTag::Mock
+    fn sync_fd_state(&self) {
+        // Nothing to do here
     }
 
     //
@@ -127,7 +129,7 @@ impl Species for Turtle {
 
     #[cfg(any(test, feature = "test"))]
     fn allowlists_are_fresh(&self) -> bool {
-        use crate::species::test::allowlist_entries_are_fresh;
+        use zygote::species::test::allowlist_entries_are_fresh;
 
         // Capture results separately to avoid short-circuiting.  We want to
         // print out all expired entries.
@@ -137,4 +139,10 @@ impl Species for Turtle {
 
         file_path_res && socket_name_res && socket_path_res
     }
+}
+
+/// Return an instance of the [Turtle] species.
+#[unsafe(no_mangle)]
+pub fn load_species() -> SpeciesPtr {
+    Box::new(Turtle { foo: 42 })
 }

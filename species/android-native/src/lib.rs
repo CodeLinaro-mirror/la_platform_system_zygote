@@ -15,26 +15,26 @@
 
 //! Implementation of the Species trait for Android Native Applications.
 
-use core::ffi::{c_int, CStr};
+use core::ffi::{CStr, c_int};
 use std::{num::NonZeroUsize, os::unix::net::UnixDatagram};
 
 use itertools::Itertools;
 
 use native_activity_thread::{
-    app_process_init, get_or_init_debuggable, preload_lib, run_native_activity_thread, RelroInfo,
+    RelroInfo, app_process_init, get_or_init_debuggable, preload_lib, run_native_activity_thread,
 };
 use processgroup::{
     processgroup::{cgroup, drop_task_profiles_resource_caching},
-    sched::{cpusets_enabled, SchedPolicy},
+    sched::{SchedPolicy, cpusets_enabled},
 };
 use rustutils::android;
 
-use crate::{
+use zygote::{
     file_descriptors::Action as FDAction,
-    species::{AllowListEntry, Species, SpeciesTag},
+    species::{AllowListEntry, Species, SpeciesPtr},
 };
 use zygote_messages::{self as messages, SpawnParamsCommon, SpawnPayload};
-use zygote_sys::{self as sys, procfs::debug_assert_single_threaded, AsCStr};
+use zygote_sys::{self as sys, AsCStr, procfs::debug_assert_single_threaded};
 
 const AID_APP_START: i32 = 10000;
 
@@ -129,14 +129,16 @@ impl UnsolicitedZygoteMessageSigChld {
 }
 
 /// Re-initialization data for AndroidNative applications
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct ReInitData {
     fds_error_level: android::process::FDSanErrorLevel,
 }
 
 /// Behaviors for launching native Android applications.
 #[derive(Debug)]
-pub struct App;
+pub struct App {
+    re_init_data: Option<ReInitData>,
+}
 
 impl Species for App {
     fn bound_abstract_socket_is_allowed(&self, _name: &str) -> bool {
@@ -147,17 +149,21 @@ impl Species for App {
         false
     }
 
-    fn file_is_allowed(&self, path: &CStr) -> bool {
-        ALLOWED_FILE_PATHS.iter().contains(path)
-    }
-
-    fn gather_reinitialization_data(&self) -> super::ReInitWrapper {
+    fn capture_reinitialization_data(&mut self) {
         debug_assert_single_threaded();
 
-        super::ReInitWrapper::AndroidNative(ReInitData {
+        self.re_init_data = Some(ReInitData {
             // SAFETY: This is called in a single-threaded context
             fds_error_level: unsafe { android::process::fdsan_get_error_level() },
-        })
+        });
+    }
+
+    fn clone(&self) -> SpeciesPtr {
+        Box::new(App { re_init_data: self.re_init_data.clone() })
+    }
+
+    fn file_is_allowed(&self, path: &CStr) -> bool {
+        ALLOWED_FILE_PATHS.iter().contains(path)
     }
 
     fn gestate(&self, spawn_params: &SpawnParamsCommon, spawn_payload: &SpawnPayload) -> ! {
@@ -222,6 +228,10 @@ impl Species for App {
         )
     }
 
+    fn name(&self) -> &'static str {
+        "android-native-app"
+    }
+
     fn on_fork_subspecies(&self, subspecies_name: &str, latency_ms: i64) {
         let atom = zygote_statslog::native_subspecies_zygote_forked::NativeSubspeciesZygoteForked {
             subspecies_name,
@@ -262,11 +272,7 @@ impl Species for App {
         ALLOWED_SOCKET_PATHS.iter().contains(path)
     }
 
-    fn re_initialize_epilogue(
-        &self,
-        spawn_params: &SpawnParamsCommon,
-        _re_init_data: &super::ReInitWrapper,
-    ) {
+    fn re_initialize_epilogue(&self, spawn_params: &SpawnParamsCommon) {
         let uid = spawn_params.uid.expect("No UID specified");
         let se_info = spawn_params.se_info.as_ref().expect("No SE Linux info specified");
 
@@ -290,18 +296,14 @@ impl Species for App {
         &self,
         spawn_params: &SpawnParamsCommon,
         spawn_payload: &SpawnPayload,
-        re_init_data: &super::ReInitWrapper,
     ) {
         debug_assert_single_threaded();
 
-        // SAFETY: This is called in a single-threaded context
-        unsafe {
-            android::process::fdsan_set_error_level(
-                re_init_data
-                    .as_android_native()
-                    .expect("Expected AndroidNative ReInitData")
-                    .fds_error_level,
-            );
+        if let Some(re_init_data) = &self.re_init_data {
+            // SAFETY: This is called in a single-threaded context
+            unsafe {
+                android::process::fdsan_set_error_level(re_init_data.fds_error_level);
+            }
         }
 
         if android::process::set_zygote_child().is_err() {
@@ -322,11 +324,7 @@ impl Species for App {
         }
 
         let policy = if let SpawnPayload::AndroidNative { top_app, .. } = spawn_payload {
-            if *top_app {
-                SchedPolicy::TopApp
-            } else {
-                SchedPolicy::Default
-            }
+            if *top_app { SchedPolicy::TopApp } else { SchedPolicy::Default }
         } else {
             SchedPolicy::Default
         };
@@ -419,10 +417,6 @@ impl Species for App {
         sys::android::log_close();
     }
 
-    fn tag(&self) -> SpeciesTag {
-        SpeciesTag::AndroidNative
-    }
-
     //
     // Helper functions
     //
@@ -438,4 +432,10 @@ impl Species for App {
 
         file_path_res && socket_path_res
     }
+}
+
+/// Return an instance of the [App] species.
+#[unsafe(no_mangle)]
+pub fn load_species() -> SpeciesPtr {
+    Box::new(App { re_init_data: None })
 }

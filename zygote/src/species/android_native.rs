@@ -20,7 +20,9 @@ use std::os::unix::net::UnixDatagram;
 
 use itertools::Itertools;
 
-use native_activity_thread::{app_process_init, preload_lib, run_native_activity_thread};
+use native_activity_thread::{
+    app_process_init, get_or_init_debuggable, preload_lib, run_native_activity_thread,
+};
 use processgroup::{
     processgroup::{cgroup, drop_task_profiles_resource_caching},
     sched::{cpusets_enabled, SchedPolicy},
@@ -152,7 +154,6 @@ impl Species for App {
     fn gather_reinitialization_data(&self) -> super::ReInitWrapper {
         debug_assert_single_threaded();
 
-        // TODO: Add TopApp information
         super::ReInitWrapper::AndroidNative(ReInitData {
             // SAFETY: This is called in a single-threaded context
             fds_error_level: unsafe { android::process::fdsan_get_error_level() },
@@ -178,7 +179,6 @@ impl Species for App {
         // We need to call `__android_log_close` to close the logger FDs to sync the internal state
         // of LogdSocket.
         // c.f. https://cs.android.com/android/platform/superproject/main/+/main:system/logging/liblog/logd_writer.cpp;l=57
-        #[cfg(target_os = "android")]
         sys::android::log_close();
     }
 
@@ -273,6 +273,7 @@ impl Species for App {
     fn re_initialize_prologue(
         &self,
         spawn_params: &SpawnParamsCommon,
+        spawn_payload: &SpawnPayload,
         re_init_data: &super::ReInitWrapper,
     ) {
         debug_assert_single_threaded();
@@ -304,16 +305,24 @@ impl Species for App {
             .expect("Unable to create cgroup for process");
         }
 
+        let policy = if let SpawnPayload::AndroidNative { top_app, .. } = spawn_payload {
+            if *top_app {
+                SchedPolicy::TopApp
+            } else {
+                SchedPolicy::Default
+            }
+        } else {
+            SchedPolicy::Default
+        };
+
         // Set the cpuset policy and panic on failure
         if cpusets_enabled() {
-            sys::android::set_cpuset_policy(0, SchedPolicy::Default)
-                .expect("Failed to set cpuset policy");
+            sys::android::set_cpuset_policy(0, policy).expect("Failed to set cpuset policy");
         }
 
         // Set the scheduling policy and panic on failure.  Must be called
         // before losing the permission to set scheduler policy.
-        sys::android::set_sched_policy(0, SchedPolicy::Default)
-            .expect("Failed to set scheduler policy");
+        sys::android::set_sched_policy(0, policy).expect("Failed to set scheduler policy");
 
         // We are going to lose the permission to set scheduler policy during
         // the specialization, so make sure that we don't cache the fd of
@@ -342,6 +351,10 @@ impl Species for App {
         if let Err(err) = atom.stats_write() {
             log::error!("Error logging the NativeZygoteStarted Atom: {err}");
         }
+
+        // Read the `ro.debuggable` property and cache it while the process is still allowed to read
+        // the value.
+        get_or_init_debuggable();
     }
 
     fn on_server_ready(&self) {

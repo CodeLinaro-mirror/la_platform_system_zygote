@@ -33,8 +33,8 @@ use crate::{
     species::SpeciesRef,
 };
 use zygote_messages::{
-    self as messages, FromParcel, Message, MessageBuffer, SpawnParamsCommon, ToParcel,
-    MESSAGE_BUFFER_SIZE,
+    self as messages, FromParcel, MESSAGE_BUFFER_SIZE, Message, MessageBuffer, SpawnParamsCommon,
+    ToParcel,
 };
 
 #[derive(Debug, Clone, Copy)]
@@ -49,11 +49,10 @@ impl From<MessageBuffer> for TaggedMessageBuffer {
     }
 }
 use zygote_sys::{
-    self as sys,
-    procfs::{self, debug_assert_single_threaded, get_proc_fd_path, ProcStat},
-    EpollEvent, EpollHandle,
+    self as sys, EpollEvent, EpollHandle,
     LoopControl::{self, *},
     LoopExit, TaskFailure, WaitId,
+    procfs::{self, ProcStat, debug_assert_single_threaded, get_proc_fd_path},
 };
 
 const BUFFER_SIZE_CLIENT_SOCKETS: usize = 16;
@@ -1157,7 +1156,7 @@ impl Server {
             self.client_sockets
                 .iter()
                 .position(|&search_fd| search_fd == fd)
-                .ok_or_else(|| ClientError::InvalidClientSocketFd(fd))?,
+                .ok_or(ClientError::InvalidClientSocketFd(fd))?,
         );
 
         sys::close(fd).map(|_| ()).map_err(|err| ClientError::Close(fd, err))

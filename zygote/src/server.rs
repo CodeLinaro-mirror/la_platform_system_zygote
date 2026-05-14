@@ -327,7 +327,7 @@ pub enum ServerError {
 
     /// A failure was encountered while loading the species library.
     #[error(transparent)]
-    SpeciesLibraryFailure(#[from] species::Error),
+    SpeciesFailure(#[from] species::Error),
 }
 
 /// Result type for [`Server`]
@@ -1143,7 +1143,8 @@ impl Server {
             };
         }
 
-        // TODO: Add a callback to the species to allow it to preload libraries
+        // Give the species implementation a chance to preload resources.
+        self.species.preload()?;
 
         Ok(())
     }

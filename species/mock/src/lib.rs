@@ -99,6 +99,10 @@ impl Species for Turtle {
         ALLOWED_SOCKET_PATHS.iter().any(|entry| entry.data == path)
     }
 
+    fn preload(&self) -> Result<(), zygote::species::Error> {
+        Ok(())
+    }
+
     fn re_initialize_epilogue(&self, _spawn_params: &SpawnParamsCommon) {
         // Nothing to do here
     }

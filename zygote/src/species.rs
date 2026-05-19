@@ -18,36 +18,48 @@
 //! clients of the Zygote process server architecture.
 
 use core::ffi::{c_int, CStr};
-use std::{env, fmt::Debug, str::FromStr};
+use std::{env, fmt::Debug, path::Path};
 
+use libloading::os::unix::{Library, Symbol, RTLD_GLOBAL, RTLD_NOW};
 use thiserror::Error;
 
 use crate::file_descriptors;
-use zygote_messages::{SpawnParamsCommon, SpawnPayload, SpawnPayloadParser};
+use zygote_messages::{SpawnParamsCommon, SpawnPayload};
 
-#[cfg(all(target_os = "android", feature = "android-native"))]
-pub mod android_native;
-#[cfg(feature = "libapp")]
-pub mod lib_app;
-#[cfg(feature = "mock")]
-pub mod mock;
+/// Function name for the Species constructor in shared libraries.
+pub const CONSTRUCTOR_SYMBOL_NAME: &CStr = c"load_species";
+
+/// Configuration errors
+#[derive(Clone, Debug, Error)]
+pub enum Error {
+    /// Unable to locate the constructor function in the shared library
+    #[error("Species constructor not found")]
+    ConstructorNotFound,
+    /// The species library was not found
+    #[error("Species library not found")]
+    LibraryNotFound,
+    /// There was an error when loading the species library
+    #[error("Species library failed to load")]
+    LibraryFailedToLoad,
+}
 
 /// An entry structure for allow lists.
-#[allow(dead_code)]
-pub(crate) struct AllowListEntry<T: Debug + ?Sized + 'static> {
+pub struct AllowListEntry<T: Debug + ?Sized + 'static> {
     /// Path, name, or other data associated with the entry.
-    data: &'static T,
-    action: file_descriptors::Action,
+    pub data: &'static T,
+    /// Action for the [`file_descriptors::FileDescriptorRegistry`] to take
+    /// after a fork.
+    pub action: file_descriptors::Action,
 
     /// A brief description of why the path/name is in the allow list.
     #[cfg(any(test, feature = "test"))]
-    reason: &'static str,
+    pub reason: &'static str,
     /// The username of the person who last reviewed the entry.
     #[cfg(any(test, feature = "test"))]
-    reviewer: &'static str,
+    pub reviewer: &'static str,
     /// The date the entry was last reviewed.  Expected format: "YYYY-MM-DD"
     #[cfg(any(test, feature = "test"))]
-    reviewed: &'static str,
+    pub reviewed: &'static str,
 }
 
 impl<T: Debug + ?Sized + 'static> std::borrow::Borrow<T> for &AllowListEntry<T> {
@@ -60,8 +72,8 @@ impl<T: Debug + ?Sized + 'static> AllowListEntry<T> {
     /// A constructor for [`FileAllowListEntry`] structs
     //
     // Depending on feature selection this function may not be used.
-    #[allow(dead_code, unused_variables)]
-    pub(crate) const fn new(
+    #[allow(unused_variables)]
+    pub const fn new(
         data: &'static T,
         action: file_descriptors::Action,
         reason: &'static str,
@@ -87,15 +99,15 @@ pub trait Species: std::fmt::Debug {
     fn bound_socket_path_is_allowed(&self, name: &str) -> bool;
 
     /// Gather data that will later be used to re-initialize the child process
-    fn gather_reinitialization_data(&self) -> ReInitWrapper;
+    fn capture_reinitialization_data(&mut self);
+
+    /// Clone the species's state.
+    fn clone(&self) -> SpeciesPtr;
 
     /// Attempt to fetch the socket FD for the Zygote from the environment
     fn get_socket_env_var_prefix(&self) -> &'static str {
         "ZYGOTE_SOCKET_"
     }
-
-    /// Return true if the provided payload is associated with this species
-    fn is_spawn_payload_type(&self, message: &SpawnPayload) -> bool;
 
     /// Returns true if the file is allowed to be registered
     fn file_is_allowed(&self, path: &CStr) -> bool;
@@ -108,6 +120,12 @@ pub trait Species: std::fmt::Debug {
 
     /// Returns the default action for the given path to a connected socket
     fn get_peer_socket_action(&self, path: &str) -> Option<crate::file_descriptors::Action>;
+
+    /// Return true if the provided payload is associated with this species
+    fn is_spawn_payload_type(&self, message: &SpawnPayload) -> bool;
+
+    /// Returns the name of the species; currently this is used for logging/reporting
+    fn name(&self) -> &'static str;
 
     /// A callback called when the zygote server starts.
     fn on_start(&self) {}
@@ -126,11 +144,7 @@ pub trait Species: std::fmt::Debug {
 
     /// Child-process re-initialization logic that runs before the rest of the
     /// code in [`child_process::re_initialize`]
-    fn re_initialize_epilogue(
-        &self,
-        spawn_params: &SpawnParamsCommon,
-        re_init_data: &ReInitWrapper,
-    );
+    fn re_initialize_epilogue(&self, spawn_params: &SpawnParamsCommon);
 
     /// Child-process re-initialization logic that runs before the rest of the
     /// code in [`child_process::re_initialize`]
@@ -138,7 +152,6 @@ pub trait Species: std::fmt::Debug {
         &self,
         spawn_params: &SpawnParamsCommon,
         spawn_payload: &SpawnPayload,
-        re_init_data: &ReInitWrapper,
     );
 
     /// A callback for setting SecComp filters
@@ -149,11 +162,6 @@ pub trait Species: std::fmt::Debug {
 
     /// Syncs the internal state of file descriptors in libraries like liblog.
     fn sync_fd_state(&self);
-
-    /// Get the associated [`SpeciesTag`].  Dyn trait references are not
-    /// guaranteed to be equal, so this allows for dynamic testing of the
-    /// species implementation.
-    fn tag(&self) -> SpeciesTag;
 
     /// Handle a SIGCHLD signal.
     fn handle_sigchld(&self, _pid: libc::pid_t, _uid: libc::uid_t, _status: c_int) {}
@@ -171,126 +179,51 @@ pub trait Species: std::fmt::Debug {
     fn get_socket_env_var(&self, name: &String) -> Option<String> {
         env::var(format!("{}{}", self.get_socket_env_var_prefix(), name)).ok()
     }
+}
 
-    /// Returns the name of the species
-    fn name(&self) -> &'static str {
-        self.tag().name()
+/// A mutable reference type for a Species trait implementation.
+pub type SpeciesRef<'a> = &'a mut dyn Species;
+
+/// A pointer to a dynamic Species trait implementation.
+pub type SpeciesPtr = Box<dyn Species>;
+
+/// Load the specified library (with RTLD_NOW | RTLD_GLOBAL) and extract the
+/// species' constructor function.  The reference to the library is forgotten,
+/// allowing it to stay in memory for the lifetime of the process.
+///
+/// # Safety
+/// The caller must ensure that `path` has the following properties:
+///   * It exists
+///   * It points to a valid shared library
+///   * The shared library contains a valid constructor function with the name
+///     specified by [`CONSTRUCTOR_SYMBOL_NAME`]
+pub unsafe fn link_library_and_extract_constructor(
+    path: impl AsRef<Path>,
+) -> Result<Symbol<fn() -> SpeciesPtr>, Error> {
+    if !path.as_ref().exists() {
+        return Err(Error::LibraryNotFound);
     }
+
+    // SAFETY: The library path is obtained from the user, who is
+    //         considered a trusted source.  The path has been verified
+    //         to exist and the result of the `dlopen()` call is
+    //         checked.
+    let library = unsafe { Library::open(Some(path.as_ref()), RTLD_NOW | RTLD_GLOBAL) }
+        .map_err(|_| Error::LibraryFailedToLoad)?;
+
+    let constructor: Symbol<fn() -> SpeciesPtr> =
+        // SAFETY: The symbol name is part of the API for the Zygote architecture.
+        unsafe { library.get(CONSTRUCTOR_SYMBOL_NAME.to_bytes()) }.map_err(|_| Error::ConstructorNotFound)?;
+
+    // This library should never be unloaded so we forget it here.
+    std::mem::forget(library);
+
+    Ok(constructor)
 }
 
-/// A reference type for a statically allocated Species VTable.
-pub type SpeciesRef = &'static (dyn Species + Sync);
-
-/// All configured species.
-const SPECIES_LIST: &[SpeciesRef] = &[
-    #[cfg(all(target_os = "android", feature = "android-native"))]
-    &android_native::App,
-    #[cfg(feature = "libapp")]
-    &lib_app::App,
-    #[cfg(feature = "mock")]
-    &mock::Turtle,
-];
-
-/// A tag used to dynamically identify species.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SpeciesTag {
-    /// Tag returned by the AndroidNative species
-    AndroidNative,
-    /// Tag returned by the LibApp species
-    LibApp,
-    /// Tag returned by the Mock species
-    Mock,
-}
-
-impl SpeciesTag {
-    fn name(&self) -> &'static str {
-        match self {
-            SpeciesTag::AndroidNative => "android-native-app",
-            SpeciesTag::LibApp => "lib-app",
-            SpeciesTag::Mock => "mock",
-        }
-    }
-}
-
-impl FromStr for SpeciesRef {
-    type Err = String;
-
-    /// Iterates through [`SPECIES_LIST`] to find a reference to a species with
-    /// the provided name.
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        for species in SPECIES_LIST {
-            if species.name() == s {
-                return Ok(*species);
-            }
-        }
-
-        Err(format!("No species defined with name '{s}'"))
-    }
-}
-
-impl From<&SpawnPayloadParser> for SpeciesRef {
-    fn from(value: &SpawnPayloadParser) -> Self {
-        match value {
-            #[cfg(all(target_os = "android", feature = "android-native"))]
-            SpawnPayloadParser::AndroidNative { .. }
-            | SpawnPayloadParser::AndroidNativeSubspecies { .. } => &android_native::App,
-            #[cfg(feature = "libapp")]
-            SpawnPayloadParser::LibApp { .. } => &lib_app::App,
-            #[cfg(any(test, feature = "mock"))]
-            SpawnPayloadParser::Mock { .. } => &mock::Turtle,
-        }
-    }
-}
-
-/// A helper trait for converting types into species references.
-pub trait ToSpecies {
-    /// Use the value to fetch a species reference.
-    fn to_species(self) -> SpeciesRef;
-}
-
-impl<T> ToSpecies for T
-where
-    SpeciesRef: From<T>,
-{
-    fn to_species(self) -> SpeciesRef {
-        SpeciesRef::from(self)
-    }
-}
-
-/// Indicates that the wrong [`ReInitWrapper`] variant was passed to a function
-#[derive(Debug, Error)]
-#[error("Wrong ReInitWrapper variant provided")]
-pub struct WrongWrapperType;
-
-/// Re-initialization data that is gathered and then consumed by species code
-#[derive(Debug)]
-pub enum ReInitWrapper {
-    /// Android specific data
-    #[cfg(all(target_os = "android", feature = "android-native"))]
-    AndroidNative(android_native::ReInitData),
-    /// LibApp specific data
-    #[cfg(feature = "libapp")]
-    LibApp,
-    /// Mock specific data
-    #[cfg(feature = "mock")]
-    Mock,
-}
-
-impl ReInitWrapper {
-    /// Retrieve a reference to this enum's [`android_native::ReInitData`]
-    /// struct
-    #[cfg(all(target_os = "android", feature = "android-native"))]
-    #[allow(unreachable_patterns)]
-    pub fn as_android_native(&self) -> Result<&android_native::ReInitData, WrongWrapperType> {
-        match self {
-            ReInitWrapper::AndroidNative(data) => Ok(data),
-            _ => Err(WrongWrapperType),
-        }
-    }
-}
-
+/// Utilities and test functions.
 #[cfg(any(test, feature = "test"))]
-pub(crate) mod test {
+pub mod test {
     use super::*;
 
     /// Maximum length of time between allow-list entry audits
@@ -323,7 +256,9 @@ pub(crate) mod test {
         }
     }
 
-    pub(crate) fn allowlist_entries_are_fresh<'a, T: Debug + ?Sized + 'static>(
+    /// Verify that all allow list entries have been updated within the last
+    /// [`DateFreshness::Stale`] time period.
+    pub fn allowlist_entries_are_fresh<'a, T: Debug + ?Sized + 'static>(
         list: impl Iterator<Item = &'a AllowListEntry<T>>,
     ) -> bool {
         list.fold(true, |acc, entry| match entry.reviewed.try_into() {
@@ -341,13 +276,6 @@ pub(crate) mod test {
                 false
             }
         })
-    }
-
-    #[test]
-    fn allow_list_audit() {
-        zygote_core::init_reporting_for_testing();
-
-        SPECIES_LIST.iter().fold(true, |acc, species| species.allowlists_are_fresh() && acc);
     }
 
     #[test]

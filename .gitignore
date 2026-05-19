@@ -5,4 +5,5 @@
 /rustfmt.toml
 
 /.gemini
+/.jetskicli
 /.project

@@ -43,28 +43,6 @@ rust_defaults {
         "libzygote_core",
         "libzygote_sys",
     ],
-    target: {
-        android: {
-            features: [
-                "android-native",
-            ],
-            shared_libs: [
-                "libprocessgroup",
-                "libseccomp_policy",
-                "libselinux",
-            ],
-            rustlibs: [
-                "libnative_activity_thread",
-                "libprocessgroup_rust",
-                "libzygote_statslog",
-            ],
-        },
-        host: {
-            features: [
-                "libapp",
-            ],
-        },
-    },
 }
 
 rust_library {
@@ -96,14 +74,16 @@ rust_library {
 
 rust_defaults {
     name: "zygote_executable_defaults",
-    defaults: ["zygote_defaults"],
+    defaults: [
+        "zygote_defaults",
+        "zygote_bundle_use",
+    ],
     host_supported: true,
     rustlibs: [
         "libanyhow",
         "libclap",
         "liblog_rust",
         "libtracing",
-        "libzygote_core",
     ],
     // Enable ASYNC MTE in the zygote, in order to allow apps to use MTE. We use
     // ASYNC because we don't expect the pre-fork zygote to have substantial
@@ -120,10 +100,13 @@ rust_binary {
     srcs: [
         "src/bin/zygote.rs",
     ],
-    rustlibs: [
-        "libzygote",
-        "libzygote_sys",
-    ],
+    target: {
+        android: {
+            required: [
+                "libzygote_species_android_native",
+            ],
+        },
+    },
     init_rc: [
         "zygote_next.rc",
     ],
@@ -138,8 +121,6 @@ rust_binary {
     rustlibs: [
         "libflatbuffers",
         "liblibc",
-        "libzygote_messages",
-        "libzygote_sys",
     ],
 }
 
@@ -153,9 +134,14 @@ rust_binary {
         "libarrayvec",
         "libflatbuffers",
         "liblibc",
-        "libzygote",
-        "libzygote_messages",
     ],
+    target: {
+        android: {
+            required: [
+                "libzygote_species_android_native",
+            ],
+        },
+    },
 }
 
 //
@@ -170,8 +156,10 @@ rust_test_host {
         "libzygote_messages_test",
     ],
     features: [
-        "mock",
         "test",
+    ],
+    data_libs: [
+        "libzygote_species_mock",
     ],
     test_suites: ["general-tests"],
 }
@@ -190,6 +178,9 @@ rust_test_host {
         "libzygote_core",
         "libzygote_sys",
         "libzygote_test",
+    ],
+    data_libs: [
+        "libzygote_species_mock",
     ],
     test_suites: ["general-tests"],
 }
@@ -215,6 +206,7 @@ rust_test_host {
     ],
     data_libs: [
         "libmemmark",
+        "libzygote_species_libapp",
     ],
     test_suites: ["general-tests"],
 }

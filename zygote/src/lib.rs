@@ -17,13 +17,6 @@
 //!
 //! This library contains the logic used by the Zygote server and executables.
 
-#[cfg(not(any(
-    all(feature = "android-native", target_os = "android"),
-    feature = "libapp",
-    feature = "mock"
-)))]
-compile_error!("At least one species feature must be enabled");
-
 use core::ffi::{c_char, c_int};
 
 macro_rules! span_scope {
@@ -61,12 +54,7 @@ macro_rules! debug_assert_ok {
 pub(crate) mod arguments;
 pub(crate) mod child_process;
 pub mod config;
-
-#[cfg(any(test, feature = "test"))]
 pub mod file_descriptors;
-#[cfg(not(any(test, feature = "test")))]
-pub(crate) mod file_descriptors;
-
 pub mod server;
 pub mod species;
 

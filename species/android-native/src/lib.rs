@@ -272,6 +272,10 @@ impl Species for App {
         ALLOWED_SOCKET_PATHS.iter().contains(path)
     }
 
+    fn preload(&self) -> Result<(), zygote::species::Error> {
+        Ok(())
+    }
+
     fn re_initialize_epilogue(&self, spawn_params: &SpawnParamsCommon) {
         let uid = spawn_params.uid.expect("No UID specified");
         let se_info = spawn_params.se_info.as_ref().expect("No SE Linux info specified");

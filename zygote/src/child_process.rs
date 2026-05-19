@@ -24,7 +24,10 @@ use log::warn;
 
 use cap::{self, CapabilitiesSet, Capability, CapabilityFlags};
 
-use crate::{arguments::ARG, species::SpeciesRef};
+use crate::{
+    arguments::ARG,
+    species::{ReInitWrapper, SpeciesRef},
+};
 use zygote_messages::{SpawnParamsCommon, SpawnPayload};
 use zygote_sys as sys;
 
@@ -44,12 +47,13 @@ pub(crate) fn maybe_reset_stack_guards(continuation: impl FnOnce() -> Infallible
 #[tracing::instrument(skip_all)]
 pub(crate) fn re_initialize(
     species: SpeciesRef,
+    re_init_data: ReInitWrapper,
     spawn_params: &SpawnParamsCommon,
     spawn_payload: &SpawnPayload,
 ) {
     // Perform any species-specific re-initialization before we adjust
     // capabilities and user/group IDs.
-    species.re_initialize_prologue(spawn_params, spawn_payload);
+    species.re_initialize_prologue(spawn_params, spawn_payload, &re_init_data);
 
     // Set the process name
     set_new_process_name(ZYGOTE_CHILD_PROCESS_INITIAL_NAME);
@@ -137,7 +141,7 @@ pub(crate) fn re_initialize(
         set_new_process_name(&name_cstr);
     }
 
-    species.re_initialize_epilogue(spawn_params);
+    species.re_initialize_epilogue(spawn_params, &re_init_data);
 }
 
 /// Rename the process.

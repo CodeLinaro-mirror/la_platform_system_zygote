@@ -30,7 +30,7 @@ use crate::debug_assert_ok;
 use crate::{
     child_process, config,
     file_descriptors::{self, FdRegistryError, FileDescriptorRegistry, ForkType},
-    species::{self, SpeciesPtr},
+    species::SpeciesRef,
 };
 use zygote_messages::{
     self as messages, FromParcel, MESSAGE_BUFFER_SIZE, Message, MessageBuffer, SpawnParamsCommon,
@@ -324,10 +324,6 @@ pub enum ServerError {
     /// the signalfd.
     #[error(transparent)]
     SignalHandlerFailure(#[from] SignalHandlerError),
-
-    /// A failure was encountered while loading the species library.
-    #[error(transparent)]
-    SpeciesLibraryFailure(#[from] species::Error),
 }
 
 /// Result type for [`Server`]
@@ -347,7 +343,7 @@ type ServerControlResult<T, E> = std::result::Result<ServerControl<T>, E>;
 #[derive(Debug)]
 pub struct Server {
     name: String,
-    species: SpeciesPtr,
+    species: SpeciesRef,
     pid: libc::pid_t,
 
     registry: FileDescriptorRegistry,
@@ -374,8 +370,7 @@ impl Server {
     pub fn new(config: &config::Server) -> ServerResult<Self> {
         info!("Constructing server");
 
-        let species = config.species()?;
-        let mut registry = FileDescriptorRegistry::new(species.clone())?;
+        let mut registry = FileDescriptorRegistry::new(config.species)?;
 
         let epoll_handle = EpollHandle::new().map_err(ServerError::Poll)?;
         // SAFETY: The epoll fd will be closed in two circumstances:
@@ -425,7 +420,7 @@ impl Server {
 
         let server = Self {
             name: config.name.clone(),
-            species,
+            species: config.species,
             pid: sys::getpid(),
 
             registry,
@@ -998,9 +993,10 @@ impl Server {
         message_buffer: MessageBuffer,
     ) -> LoopControl<ServerControlResult<impl FnOnce() -> Infallible + use<>, ClientError>> {
         // Creating local copies avoids capturing additional references.
-        self.species.capture_reinitialization_data();
+        let species: SpeciesRef = self.species;
+        let re_init_data = species.gather_reinitialization_data();
 
-        self.handle_spawn(fd, message_buffer, move |server, spawn_params| {
+        self.handle_spawn(fd, message_buffer, move |_, spawn_params| {
             // SAFETY: The contents of this message were received from a bound
             //         UNIX Domain socket.  Processes with permission to read
             //         and write to this socket are considered authorized to
@@ -1011,8 +1007,6 @@ impl Server {
             //         This ensures that all file descriptor registry actions
             //         are taken before control is passed to the species code.
             let spawn_message = unsafe { messages::SpawnMessage::new(message_buffer) };
-
-            let mut species = server.species.clone();
 
             Ok(ServerControl::Trampoline(move || {
                 debug_assert_single_threaded();
@@ -1032,7 +1026,12 @@ impl Server {
                     // error is fatal.
                     let spawn_payload = message.get_spawn_payload().expect("Missing spawn payload");
 
-                    child_process::re_initialize(species.as_mut(), &spawn_params, spawn_payload);
+                    child_process::re_initialize(
+                        species,
+                        re_init_data,
+                        &spawn_params,
+                        spawn_payload,
+                    );
 
                     species.gestate(&spawn_params, spawn_payload)
                 })
@@ -1047,7 +1046,9 @@ impl Server {
         socket_path: String,
         tagged_buffer: TaggedMessageBuffer,
     ) -> LoopControl<ServerControlResult<Thunk, ClientError>> {
-        self.species.capture_reinitialization_data();
+        let re_init_data = self.species.gather_reinitialization_data();
+        // Creating local copies avoids capturing additional references.
+        let species: SpeciesRef = self.species;
 
         self.handle_spawn(fd, tagged_buffer.buffer, move |server, spawn_params| {
             let latency_ms = tagged_buffer.arrival_time.elapsed().as_millis() as i64;
@@ -1058,9 +1059,9 @@ impl Server {
                 .expect("Verified message is now invalid");
             let spawn_payload =
                 message.get_spawn_payload().ok_or(ClientError::MissingSpawnPayload)?;
-            child_process::re_initialize(server.species.as_mut(), &spawn_params, spawn_payload);
+            child_process::re_initialize(species, re_init_data, &spawn_params, spawn_payload);
 
-            server.species.speciate(spawn_payload);
+            species.speciate(spawn_payload);
             server
                 .re_initialize_as_subspecies(socket_path)
                 .map_err(|_| ClientError::Reinitialization)?;

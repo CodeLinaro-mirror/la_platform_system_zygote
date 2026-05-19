@@ -16,7 +16,7 @@
 //! This module contains functions and data used by tests.
 
 use core::ffi::CStr;
-use std::{env, ffi::OsStr, panic, path::PathBuf, sync::Mutex};
+use std::{ffi::OsStr, panic, sync::Mutex};
 
 use crate::init_reporting_for_testing;
 
@@ -42,46 +42,6 @@ pub const SOCKET_PATH_1: &str = "/tmp/test_socket_bound_1";
 pub const SOCKET_PATH_2: &str = "/tmp/test_socket_bound_2";
 /// Path to a socket in the system temp directory used for testing
 pub const SOCKET_PATH_3: &str = "/tmp/test_socket_bound_3";
-
-/// Paths for test executables and libraries when running under `atest`.
-pub struct ZygoteBinaryPaths {
-    /// Path to `zygote_next` executable
-    pub zygote_next: PathBuf,
-    /// Path to `zygote_cli` executable
-    pub zygote_cli: PathBuf,
-    /// Path to `zygote_launch` executable
-    pub zygote_launch: PathBuf,
-    /// Path to `libmemmark.so` library
-    pub libmemmark: PathBuf,
-    /// Path to `libzygote_species_android_native.so` library
-    pub libzygote_species_android_native: PathBuf,
-    /// Path to `libzygote_species_libapp.so` library
-    pub libzygote_species_libapp: PathBuf,
-    /// Path to `libzygote_species_mock.so` library
-    pub libzygote_species_mock: PathBuf,
-}
-
-impl ZygoteBinaryPaths {
-    /// Create a new `ZygoteBinaryPaths` instance for use tests running under
-    /// `atest`.
-    pub fn new() -> Result<Self, std::io::Error> {
-        // The executables and libraries the test depends on  are installed
-        // alongside the executable.
-        let android_test_root = env::current_dir()?;
-        let android_test_lib64 = android_test_root.join("lib64");
-
-        Ok(Self {
-            zygote_next: android_test_root.join("zygote_next"),
-            zygote_cli: android_test_root.join("zygote_cli"),
-            zygote_launch: android_test_root.join("zygote_launch"),
-            libmemmark: android_test_lib64.join("libmemmark.so"),
-            libzygote_species_android_native: android_test_lib64
-                .join("libzygote_species_android_native.so"),
-            libzygote_species_libapp: android_test_lib64.join("libzygote_species_libapp.so"),
-            libzygote_species_mock: android_test_lib64.join("libzygote_species_mock.so"),
-        })
-    }
-}
 
 /// Ensure that all test resources are removed from the system after a test run
 pub fn cleanup() {

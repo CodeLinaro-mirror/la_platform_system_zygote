@@ -17,15 +17,15 @@
 //! load, and enter a shared library that correctly define the `zygote_entry`
 //! function.
 
-use core::ffi::{CStr, c_char, c_int};
+use core::ffi::{c_char, c_int, CStr};
 use std::ffi::CString;
 
-use libloading::os::unix::{Library, RTLD_GLOBAL, RTLD_NOW, Symbol};
+use libloading::os::unix::{Library, Symbol, RTLD_GLOBAL, RTLD_NOW};
 use log::{error, info, warn};
 
-use zygote::{
+use crate::{
     file_descriptors::Action,
-    species::{Species, SpeciesPtr},
+    species::{Species, SpeciesTag},
 };
 use zygote_messages::{self as messages, SpawnParamsCommon, SpawnPayload};
 use zygote_sys as sys;
@@ -46,20 +46,16 @@ impl Species for App {
         false
     }
 
-    fn capture_reinitialization_data(&mut self) {
-        // Nothing to do here
-    }
-
-    fn clone(&self) -> SpeciesPtr {
-        Box::new(Self)
-    }
-
     fn peer_socket_path_is_allowed(&self, _path: &str) -> bool {
         false
     }
 
     fn file_is_allowed(&self, _path: &CStr) -> bool {
         false
+    }
+
+    fn gather_reinitialization_data(&self) -> super::ReInitWrapper {
+        super::ReInitWrapper::LibApp
     }
 
     fn gestate(&self, spawn_params: &SpawnParamsCommon, spawn_payload: &SpawnPayload) -> ! {
@@ -134,11 +130,11 @@ impl Species for App {
         matches!(message, SpawnPayload::LibApp { .. })
     }
 
-    fn name(&self) -> &'static str {
-        "lib-app"
-    }
-
-    fn re_initialize_epilogue(&self, _spawn_params: &SpawnParamsCommon) {
+    fn re_initialize_epilogue(
+        &self,
+        _spawn_params: &SpawnParamsCommon,
+        _re_init_data: &super::ReInitWrapper,
+    ) {
         // Nothing to do here
     }
 
@@ -146,6 +142,7 @@ impl Species for App {
         &self,
         _spawn_params: &SpawnParamsCommon,
         _spawn_payload: &SpawnPayload,
+        _re_init_data: &super::ReInitWrapper,
     ) {
         // Nothing to do here
     }
@@ -162,6 +159,10 @@ impl Species for App {
         // Nothing to do here
     }
 
+    fn tag(&self) -> SpeciesTag {
+        SpeciesTag::LibApp
+    }
+
     //
     // Helper functions
     //
@@ -170,22 +171,4 @@ impl Species for App {
     fn allowlists_are_fresh(&self) -> bool {
         true
     }
-}
-
-/// Return an instance of the [App] species.
-#[unsafe(no_mangle)]
-pub fn load_species() -> SpeciesPtr {
-    // On Android the logging state is contained in a shared library that is
-    // initialized by the executable.
-    #[cfg(not(target_os = "android"))]
-    {
-        let trace_guard = zygote_core::init_reporting(
-            "zygote_species_libapp",
-            log::LevelFilter::Debug,
-            tracing::level_filters::LevelFilter::DEBUG,
-        );
-        std::mem::forget(trace_guard);
-    }
-
-    Box::new(App)
 }

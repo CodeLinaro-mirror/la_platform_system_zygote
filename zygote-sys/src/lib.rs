@@ -16,7 +16,7 @@
 //! This module provides safe wrappers around unsafe libc calls.
 
 use core::{
-    ffi::{CStr, FromBytesUntilNulError, c_char, c_int, c_short, c_uint, c_void},
+    ffi::{c_char, c_int, c_short, c_uint, c_void, CStr, FromBytesUntilNulError},
     mem::{self, MaybeUninit},
 };
 use std::{
@@ -28,7 +28,7 @@ use std::{
 use arrayvec::ArrayVec;
 use static_assertions::const_assert;
 use thiserror::Error;
-use zerocopy::{FromBytes, error::ConvertError};
+use zerocopy::{error::ConvertError, FromBytes};
 
 #[cfg(target_os = "android")]
 pub mod android;
@@ -36,8 +36,6 @@ mod libc_fill;
 pub mod procfs;
 
 pub use libc_fill::CloneArgs;
-#[cfg(not(target_env = "musl"))]
-pub use libc_fill::{strerrordesc_np, strerrorname_np};
 
 /// A platform-dependent type alias for rlimit resources
 #[allow(non_camel_case_types)]
@@ -324,7 +322,11 @@ impl PollFdChecked<'_> {
         event: c_short,
         mut handler: impl FnMut(RawFd) -> T,
     ) -> Option<T> {
-        if self.0.revents & event == event { Some(handler(self.0.fd)) } else { None }
+        if self.0.revents & event == event {
+            Some(handler(self.0.fd))
+        } else {
+            None
+        }
     }
 
     /// If the specified event occurred the result of calling the handler will
@@ -334,7 +336,11 @@ impl PollFdChecked<'_> {
         event: c_short,
         mut handler: impl FnMut(RawFd) -> std::result::Result<T, E>,
     ) -> Option<std::result::Result<T, E>> {
-        if self.0.revents & event == event { Some(handler(self.0.fd)) } else { None }
+        if self.0.revents & event == event {
+            Some(handler(self.0.fd))
+        } else {
+            None
+        }
     }
 }
 
@@ -449,7 +455,11 @@ impl EpollEventChecked<'_> {
     /// If the specified event occurred the result of calling the handler will
     /// be returned; otherwise, None.
     pub fn handle_event<T>(&self, event: u32, mut handler: impl FnMut(u64) -> T) -> Option<T> {
-        if self.0.events & event == event { Some(handler(self.0.u64)) } else { None }
+        if self.0.events & event == event {
+            Some(handler(self.0.u64))
+        } else {
+            None
+        }
     }
 
     /// Checks to see if the specified event was observed during [`epoll_wait`].
@@ -464,7 +474,11 @@ impl EpollEventChecked<'_> {
         event: u32,
         mut handler: impl FnMut(u64) -> std::result::Result<T, E>,
     ) -> Option<std::result::Result<T, E>> {
-        if (self.0.events & event) == event { Some(handler(self.0.u64)) } else { None }
+        if (self.0.events & event) == event {
+            Some(handler(self.0.u64))
+        } else {
+            None
+        }
     }
 }
 
@@ -515,7 +529,11 @@ unsafe impl<const N: usize> LibcFromBytes for [u8; N] {}
 /// type.  If the return value is -1 the Error type will contain the resulting
 /// `errno` value.
 pub fn check_failure<T: Eq + From<i8>>(retval: T) -> Result<T> {
-    if retval == T::from(-1) { errno().into() } else { Ok(retval) }
+    if retval == T::from(-1) {
+        errno().into()
+    } else {
+        Ok(retval)
+    }
 }
 
 /// Test an integer `libc` return value and returns the auxiliary value if
@@ -525,13 +543,21 @@ pub fn check_failure_with_payload<T: Eq + From<i8>, P>(
     retval: T,
     payload: impl FnOnce(T) -> P,
 ) -> Result<P> {
-    if retval == T::from(-1) { errno().into() } else { Ok(payload(retval)) }
+    if retval == T::from(-1) {
+        errno().into()
+    } else {
+        Ok(payload(retval))
+    }
 }
 
 /// Test an integer `libc` return value and return `void` if it is not equal to
 /// -1 and the `errno` value if it is.
 pub fn check_failure_with_void<T: Eq + From<i8>>(retval: T) -> Result<()> {
-    if retval == T::from(-1) { errno().into() } else { Ok(()) }
+    if retval == T::from(-1) {
+        errno().into()
+    } else {
+        Ok(())
+    }
 }
 
 /// Converts a pointer into a [`Result`] type, returning an [`Errno`] if it
@@ -557,7 +583,11 @@ fn check_failure_with_mut_ptr<T, U, C: Fn(NonNull<T>) -> U>(
 /// type.  If the return value is not 0 the Error type will contain the
 /// resulting `errno` value.
 pub fn check_success<T: Eq + From<i8>>(retval: T) -> Result<T> {
-    if retval == T::from(0) { Ok(retval) } else { errno().into() }
+    if retval == T::from(0) {
+        Ok(retval)
+    } else {
+        errno().into()
+    }
 }
 
 /// Test an integer `libc` return value and returns the auxiliary value if
@@ -567,13 +597,21 @@ pub fn check_success_with_payload<T: Eq + From<i8>, P>(
     retval: T,
     payload: impl FnOnce(T) -> P,
 ) -> Result<P> {
-    if retval == T::from(0) { Ok(payload(retval)) } else { errno().into() }
+    if retval == T::from(0) {
+        Ok(payload(retval))
+    } else {
+        errno().into()
+    }
 }
 
 /// Test an integer `libc` return value and return `void` if it is equal to 0
 /// and the `errno` value if it is.
 pub fn check_success_with_void<T: Eq + From<i8>>(retval: T) -> Result<()> {
-    if retval == T::from(0) { Ok(()) } else { errno().into() }
+    if retval == T::from(0) {
+        Ok(())
+    } else {
+        errno().into()
+    }
 }
 
 /*
@@ -1082,7 +1120,11 @@ pub fn error_description(code: c_int) -> Result<CStringBuffer> {
     // SAFETY: The pointer argument refers to memory allocated in this function.
     let retval = unsafe { libc::strerror_r(code, buffer.as_mut_ptr().cast(), buffer.len()) };
 
-    if retval == 0 { Ok(buffer) } else { Err(Error::Libc(Errno { code: retval })) }
+    if retval == 0 {
+        Ok(buffer)
+    } else {
+        Err(Error::Libc(Errno { code: retval }))
+    }
 }
 
 /// A safe wrapper around [`libc_fill::strerrorname_np`]
@@ -1198,7 +1240,11 @@ pub fn getpriority(which: which_t, who: libc::id_t) -> Result<c_int> {
     // SAFETY: `errno` is cleared before calling the function and checked upon
     //         return.
     let result: c_int = unsafe { libc::getpriority(which, who) };
-    if errno().code == 0 { Ok(result) } else { errno().into() }
+    if errno().code == 0 {
+        Ok(result)
+    } else {
+        errno().into()
+    }
 }
 
 /// A safe wrapper around [`libc::getgid`].
@@ -1375,7 +1421,11 @@ pub fn mallopt(cmd: c_int, arg: c_int) -> Result<()> {
     let retval = unsafe { libc::mallopt(cmd, arg) };
 
     // This function returns 1 on success and 0 on error.
-    if retval == 0 { errno().into() } else { Ok(()) }
+    if retval == 0 {
+        errno().into()
+    } else {
+        Ok(())
+    }
 }
 
 /// A safe wrapper around [`libc::open`].

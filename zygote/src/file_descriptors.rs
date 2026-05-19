@@ -36,7 +36,7 @@ use log::info;
 use thiserror::Error;
 use zerocopy::IntoBytes;
 
-use crate::species::SpeciesPtr;
+use crate::species::SpeciesRef;
 use zygote_sys::{
     self as sys,
     procfs::{debug_assert_single_threaded, get_proc_fd_link_info, ProcFdIterator, ProcFsError},
@@ -763,7 +763,7 @@ impl From<ProcFsError> for AuditError {
 // TODO: Either arena-allocate the strings or switch to using ArrayString
 #[derive(Debug)]
 pub struct FileDescriptorRegistry {
-    species: SpeciesPtr,
+    species: SpeciesRef,
     data: ArrayVec<FileDescriptorEntry, REGISTRY_SIZE>,
     allowed_file_paths: ArrayVec<String, DYNAMIC_ALLOW_LIST_SIZE>,
     allowed_socket_names: ArrayVec<String, DYNAMIC_ALLOW_LIST_SIZE>,
@@ -775,7 +775,7 @@ pub struct FileDescriptorRegistry {
 impl FileDescriptorRegistry {
     /// Construct a new registry for a given species.  The Species reference
     /// is used to query for species specific allowed files and sockets.
-    pub fn new(species: SpeciesPtr) -> FdRegistryResult<Self> {
+    pub fn new(species: SpeciesRef) -> FdRegistryResult<Self> {
         let mut registry = Self {
             species,
             data: ArrayVec::new(),
@@ -1084,7 +1084,7 @@ impl FileDescriptorRegistry {
 mod test {
     use std::{fs::File, os::fd::AsRawFd};
 
-    use zygote_core::test::{manage_test, ZygoteBinaryPaths};
+    use zygote_core::test::manage_test;
     use zygote_sys::{
         self as sys, create_abstract_socket, create_bound_socket, procfs::get_executable_path,
         AsCStr,
@@ -1092,7 +1092,7 @@ mod test {
 
     use crate::{
         file_descriptors::{FileDescriptorInfo, FileDescriptorRegistry, SocketAddress},
-        species::link_library_and_extract_constructor,
+        species::mock::Turtle,
     };
 
     #[test]
@@ -1148,13 +1148,7 @@ mod test {
 
     #[test]
     fn registry_allow_lists() {
-        let paths = ZygoteBinaryPaths::new().unwrap();
-
-        // SAFETY: The build system is responsible for placing the Mock species' library in this location.
-        let turtle = unsafe { link_library_and_extract_constructor(paths.libzygote_species_mock) }
-            .unwrap()();
-
-        let mut registry = FileDescriptorRegistry::new(turtle).expect("Failed to create registry");
+        let mut registry = FileDescriptorRegistry::new(&Turtle).expect("Failed to create registry");
 
         // Test allow_file
         let file_path = "/test/allowed/file".to_string();
@@ -1175,12 +1169,7 @@ mod test {
 
     #[test]
     fn registry_initial_state() {
-        let paths = ZygoteBinaryPaths::new().unwrap();
-        // SAFETY: The build system is responsible for placing the Mock species' library in this location.
-        let turtle = unsafe { link_library_and_extract_constructor(paths.libzygote_species_mock) }
-            .unwrap()();
-
-        let registry = FileDescriptorRegistry::new(turtle).unwrap();
+        let registry = FileDescriptorRegistry::new(&Turtle).unwrap();
         // Stdio should be registered
         assert_eq!(registry.data.len(), 3);
         assert_eq!(registry.data[0].fd, 0);

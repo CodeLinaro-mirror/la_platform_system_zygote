@@ -43,10 +43,9 @@ fn main() -> Result<()> {
 fn run_server(
 ) -> std::result::Result<Option<impl FnOnce() -> Infallible>, zygote::server::ServerError> {
     let config = zygote::config::Server::parse();
-
     let _trace_guard =
         zygote_core::init_reporting(config.name.as_bytes(), config.log_level, config.trace_level);
-    config.species()?.on_start();
+    config.species.on_start();
 
     log::info!("Native Zygote: Starting server ({}) with PID {}", config.name, sys::getpid());
 

@@ -13,8 +13,9 @@
 // limitations under the License.
 
 use std::{
+    env,
     io::{BufReader, Read},
-    path::Path,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
     thread::sleep,
     time::Duration,
@@ -23,10 +24,32 @@ use std::{
 use anyhow::{bail, Context, Result};
 use tempfile::tempdir;
 
-use zygote_core::test::ZygoteBinaryPaths;
 use zygote_sys as sys;
 
 const SERVER_START_TIMEOUT: Duration = Duration::from_millis(250);
+
+struct ZygoteExecutablePaths {
+    zygote_next: PathBuf,
+    zygote_cli: PathBuf,
+    zygote_launch: PathBuf,
+    libmemmark: PathBuf,
+}
+
+impl ZygoteExecutablePaths {
+    fn new() -> Result<Self> {
+        // The executables and libraries the test depends on  are installed
+        // alongside the executable.
+        let android_test_root = env::current_dir()?;
+        let android_test_lib64 = android_test_root.join("lib64");
+
+        Ok(Self {
+            zygote_next: android_test_root.join("zygote_next"),
+            zygote_cli: android_test_root.join("zygote_cli"),
+            zygote_launch: android_test_root.join("zygote_launch"),
+            libmemmark: android_test_lib64.join("libmemmark.so"),
+        })
+    }
+}
 
 fn wait_for_server(socket_path: &Path) -> Result<()> {
     let socket_addr = sys::bound_socket_address(
@@ -60,13 +83,13 @@ fn queries() -> Result<()> {
     let socket_dir = tempdir()?;
     let socket_path = socket_dir.path().join("socket");
 
-    let zygote_paths = ZygoteBinaryPaths::new()?;
+    let zygote_paths = ZygoteExecutablePaths::new()?;
 
     let mut server_process = Command::new(&zygote_paths.zygote_next)
         .args(["-v", "DEBUG"])
         .args(["--name", "zygote-server"])
         .args(["--socket", socket_path.to_str().unwrap()])
-        .args(["--species", zygote_paths.libzygote_species_libapp.to_str().unwrap()])
+        .args(["--species", "lib-app"])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;
@@ -110,13 +133,13 @@ fn spawn_lib_app() -> Result<()> {
     let socket_dir = tempdir()?;
     let socket_path = socket_dir.path().join("socket");
 
-    let zygote_paths = ZygoteBinaryPaths::new()?;
+    let zygote_paths = ZygoteExecutablePaths::new()?;
 
     let mut server_process = Command::new(&zygote_paths.zygote_next)
         .args(["-v", "DEBUG"])
         .args(["--name", "zygote-server"])
         .args(["--socket", socket_path.to_str().unwrap()])
-        .args(["--species", zygote_paths.libzygote_species_libapp.to_str().unwrap()])
+        .args(["--species", "lib-app"])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;
@@ -161,11 +184,10 @@ fn spawn_lib_app() -> Result<()> {
 
 #[test]
 fn launch() -> Result<()> {
-    let zygote_paths = ZygoteBinaryPaths::new()?;
+    let zygote_paths = ZygoteExecutablePaths::new()?;
 
     let zygote_launch_output = Command::new(&zygote_paths.zygote_launch)
         .args(["-v", "DEBUG"])
-        .arg(zygote_paths.libzygote_species_libapp)
         .args(["LibApp", zygote_paths.libmemmark.to_str().unwrap()])
         .args(["--", "--foo", "--bar"])
         .output()?;

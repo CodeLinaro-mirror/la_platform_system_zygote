@@ -25,7 +25,6 @@ use rustix::fd::IntoRawFd;
 use zygote::{
     assert_ok,
     file_descriptors::{self, assert_fd_open_to, Action, FileDescriptorRegistry, ForkType},
-    species::link_library_and_extract_constructor,
 };
 use zygote_core::test;
 use zygote_sys::{
@@ -44,13 +43,7 @@ fn test_file_descriptor_registry() -> Result<(), std::io::Error> {
          * Initialize registry
          */
 
-        let paths = test::ZygoteBinaryPaths::new().unwrap();
-        // SAFETY: The build system is responsible for placing the Mock species' library in this location.
-        let turtle = unsafe {
-            link_library_and_extract_constructor(paths.libzygote_species_mock).unwrap()()
-        };
-
-        let mut registry = FileDescriptorRegistry::new(turtle).unwrap();
+        let mut registry = FileDescriptorRegistry::new(&zygote::species::mock::Turtle).unwrap();
         assert_eq!(registry.size(), 3);
         assert_ok!(registry.audit());
 

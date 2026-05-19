@@ -16,13 +16,12 @@
 //! This module provides classes and functions for configuring a Zygote
 //! process.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use arrayvec::ArrayVec;
 use clap::Parser;
-use libloading::os::unix::Symbol;
 
-use crate::species::{self, SpeciesPtr};
+use crate::species::SpeciesRef;
 use zygote_core::{log_level_parser, trace_level_parser};
 use zygote_messages::SpawnParamsCommon;
 use zygote_sys::have_write_permissions;
@@ -70,14 +69,10 @@ pub struct Server {
     #[arg(long)]
     socket: Option<String>,
 
-    /// Path to a shared library that implements an
-    /// `extern "C" load_species() -> SpeciesPtr` function.
+    /// A runtime-defined reference to Species-specific behavior
+    /// implementations.
     #[arg(long)]
-    species: PathBuf,
-
-    /// Cached references to the species library and constructor function.
-    #[arg(skip)]
-    species_constructor: std::sync::OnceLock<Result<Symbol<fn() -> SpeciesPtr>, species::Error>>,
+    pub species: SpeciesRef,
 
     /*
      * Common Spawn Parameters
@@ -122,21 +117,6 @@ impl Server {
         }
     }
 
-    /// Fetch or load the species implementation from the specified dynamic library.
-    pub fn species(&self) -> Result<SpeciesPtr, species::Error> {
-        let library_info = self
-            .species_constructor
-            // SAFETY: The user is responsible for ensuring that this library path is valid.
-            .get_or_init(|| unsafe {
-                species::link_library_and_extract_constructor(&self.species)
-            });
-
-        match library_info {
-            Ok(constructor) => Ok(constructor()),
-            Err(error) => Err(error.clone()),
-        }
-    }
-
     /// A string representing a valid server socket FD or a location to bind a
     /// new socket.
     //
@@ -147,7 +127,7 @@ impl Server {
     pub(crate) fn socket(&self) -> String {
         self.socket
             .clone()
-            .or_else(|| self.species().ok()?.get_socket_env_var(&self.name))
+            .or_else(|| self.species.get_socket_env_var(&self.name))
             .unwrap_or_else(|| format!("{}/{}", self.get_socket_dir(), self.name))
     }
 
@@ -173,6 +153,7 @@ impl Server {
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::species::mock::Turtle;
 
     #[test]
     fn server_to_spawn_params() {
@@ -184,8 +165,7 @@ mod test {
             preload_libraries: vec!["libtest.so".to_string()],
             preload_uid: Some(1000),
             socket: None,
-            species: PathBuf::from("/path/to/species.so"),
-            species_constructor: std::sync::OnceLock::new(),
+            species: &Turtle,
             uid: Some(2000),
             gid: Some(2000),
             process_name: Some("test-process".to_string()),
@@ -217,8 +197,7 @@ mod test {
             preload_libraries: vec![],
             preload_uid: None,
             socket: None,
-            species: PathBuf::from("/path/to/species.so"),
-            species_constructor: std::sync::OnceLock::new(),
+            species: &Turtle,
             uid: None,
             gid: None,
             process_name: None,

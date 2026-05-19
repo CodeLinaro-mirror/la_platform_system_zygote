@@ -72,8 +72,12 @@ pub fn init_reporting<T: Into<Vec<u8>>>(
     name: T,
     log_level: log::LevelFilter,
     trace_level: tracing::level_filters::LevelFilter,
-) -> Option<tracing::subscriber::DefaultGuard> {
-    if !REPORTING_INITIALIZED.swap(true, std::sync::atomic::Ordering::SeqCst) {
+) -> tracing::subscriber::DefaultGuard {
+    if REPORTING_INITIALIZED.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        // Given the current design of the Zygote server there is no legitimate
+        // reason to call this twice, so we panic to help with debugging.
+        panic!("Reporting initialization invoked multiple times");
+    } else {
         logger::init(logger::Config::default().with_tag_on_device(name).with_max_level(log_level));
 
         let fmt_registry = tracing_subscriber::registry().with(
@@ -89,9 +93,7 @@ pub fn init_reporting<T: Into<Vec<u8>>>(
         #[cfg(target_os = "android")]
         let fmt_registry = fmt_registry.with(AtraceSubscriber::new(atrace::AtraceTag::Dalvik));
 
-        Some(fmt_registry.set_default())
-    } else {
-        None
+        fmt_registry.set_default()
     }
 }
 

@@ -35,18 +35,12 @@ pub enum Error {
     /// Unable to locate the constructor function in the shared library
     #[error("Species constructor not found")]
     ConstructorNotFound,
-
     /// The species library was not found
     #[error("Species library not found")]
     LibraryNotFound,
-
     /// There was an error when loading the species library
     #[error("Species library failed to load")]
     LibraryFailedToLoad,
-
-    /// There was an error when preloading resources for the species
-    #[error("Species preload failed")]
-    PreloadFailure,
 }
 
 /// An entry structure for allow lists.
@@ -147,10 +141,6 @@ pub trait Species: std::fmt::Debug {
 
     /// Returns true if a peer socket path is allowed to be registered
     fn peer_socket_path_is_allowed(&self, name: &str) -> bool;
-
-    /// Called during server initialization, this callback allows species to
-    /// preload resources used by new processes.
-    fn preload(&self) -> Result<(), Error>;
 
     /// Child-process re-initialization logic that runs before the rest of the
     /// code in [`child_process::re_initialize`]

@@ -54,6 +54,10 @@ impl Species for App {
         Box::new(Self)
     }
 
+    fn peer_socket_path_is_allowed(&self, _path: &str) -> bool {
+        false
+    }
+
     fn file_is_allowed(&self, _path: &CStr) -> bool {
         false
     }
@@ -132,14 +136,6 @@ impl Species for App {
 
     fn name(&self) -> &'static str {
         "lib-app"
-    }
-
-    fn peer_socket_path_is_allowed(&self, _path: &str) -> bool {
-        false
-    }
-
-    fn preload(&self) -> Result<(), zygote::species::Error> {
-        Ok(())
     }
 
     fn re_initialize_epilogue(&self, _spawn_params: &SpawnParamsCommon) {

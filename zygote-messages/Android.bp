@@ -116,8 +116,5 @@ rust_test_host {
     name: "zygote_messages_unit_tests",
     team: "trendy_team_system_performance",
     defaults: ["libzygote_messages_defaults"],
-    rustlibs: [
-        "libzygote_messages_test",
-    ],
     test_suites: ["general-tests"],
 }

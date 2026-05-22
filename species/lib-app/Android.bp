@@ -27,15 +27,13 @@ rust_ffi_shared {
     crate_name: "zygote_species_libapp",
     defaults: [
         "zygote_defaults",
-        "zygote_bundle_use",
+        "zygote_species_default_libraries",
     ],
     srcs: ["src/lib.rs"],
     rustlibs: [
         "libitertools",
         "liblibc",
         "liblibloading",
-        "liblog_rust",
-        "liblogger",
         "libtracing",
     ],
 }

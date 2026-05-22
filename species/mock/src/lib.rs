@@ -148,5 +148,17 @@ impl Species for Turtle {
 /// Return an instance of the [Turtle] species.
 #[unsafe(no_mangle)]
 pub fn load_species() -> SpeciesPtr {
+    // On Android the logging state is contained in a shared library that is
+    // initialized by the executable.
+    #[cfg(not(target_os = "android"))]
+    {
+        let trace_guard = zygote_core::init_reporting(
+            "zygote_species_mock",
+            log::LevelFilter::Debug,
+            tracing::level_filters::LevelFilter::DEBUG,
+        );
+        std::mem::forget(trace_guard);
+    }
+
     Box::new(Turtle { foo: 42 })
 }

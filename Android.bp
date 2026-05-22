@@ -21,6 +21,19 @@ rust_defaults {
     name: "zygote_defaults",
     host_supported: true,
     edition: "2024",
+    product_variables: {
+        eng: {
+            flags: [
+                "-C debug-assertions",
+            ],
+        },
+    },
+}
+
+rust_defaults {
+    name: "zygote_defaults_device_only",
+    defaults: ["zygote_defaults"],
+    host_supported: false,
 }
 
 phony {

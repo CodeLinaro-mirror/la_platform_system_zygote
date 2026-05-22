@@ -148,8 +148,9 @@ pub trait Species: std::fmt::Debug {
     /// Returns true if a peer socket path is allowed to be registered
     fn peer_socket_path_is_allowed(&self, name: &str) -> bool;
 
-    /// Called during server initialization, this callback allows species to
-    /// preload resources used by new processes.
+    /// Called during server initialization (after `on_start` but before
+    /// `on_server_ready`), this callback allows species to preload resources
+    /// used by new processes.
     fn preload(&self) -> Result<(), Error>;
 
     /// Child-process re-initialization logic that runs before the rest of the

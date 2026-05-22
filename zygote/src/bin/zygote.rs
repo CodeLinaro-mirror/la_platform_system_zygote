@@ -46,6 +46,7 @@ fn run_server()
 
     let _trace_guard =
         zygote_core::init_reporting(config.name.as_bytes(), config.log_level, config.trace_level);
+
     config.species()?.on_start();
 
     log::info!("Native Zygote: Starting server ({}) with PID {}", config.name, sys::getpid());
@@ -61,8 +62,6 @@ fn run_server()
     });
 
     log::info!("Native Zygote: Exiting server");
-
-    log::logger().flush();
 
     serve_result
 }

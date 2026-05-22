@@ -72,8 +72,8 @@ fn queries() -> Result<()> {
         .spawn()?;
     wait_for_server(&socket_path)?;
 
-    let server_stdout_handle =
-        server_process.stdout.take().context("Failed to get zygote STDOUT")?;
+    let server_stderr_handle =
+        server_process.stderr.take().context("Failed to get zygote STDERR")?;
 
     let identity_query_output =
         Command::new(&zygote_paths.zygote_cli).arg(&socket_path).arg("IdentityQuery").output()?;
@@ -94,12 +94,12 @@ fn queries() -> Result<()> {
     let zygote_status = server_process.wait()?;
     assert!(zygote_status.success());
 
-    let mut server_stdout = String::new();
-    BufReader::new(server_stdout_handle).read_to_string(&mut server_stdout)?;
+    let mut server_stderr = String::new();
+    BufReader::new(server_stderr_handle).read_to_string(&mut server_stderr)?;
 
-    assert!(server_stdout.contains(": IdentityQuery"), "{}", server_stdout);
-    assert!(server_stdout.contains(": Stat"), "{}", server_stdout);
-    assert!(server_stdout.contains(": Exit"), "{}", server_stdout);
+    assert!(server_stderr.contains(": IdentityQuery"), "{}", server_stderr);
+    assert!(server_stderr.contains(": Stat"), "{}", server_stderr);
+    assert!(server_stderr.contains(": Exit"), "{}", server_stderr);
 
     Ok(())
 }

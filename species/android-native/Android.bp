@@ -26,14 +26,13 @@ rust_ffi_shared {
     name: "libzygote_species_android_native",
     crate_name: "zygote_species_android_native",
     defaults: [
-        "zygote_defaults",
-        "zygote_bundle_use",
+        "zygote_defaults_device_only",
+        "zygote_species_default_libraries",
     ],
     srcs: ["src/lib.rs"],
     rustlibs: [
         "libitertools",
         "liblibc",
-        "liblog_rust",
         "libnative_activity_thread",
         "libprocessgroup_rust",
         "librustutils",
@@ -45,5 +44,4 @@ rust_ffi_shared {
         "libseccomp_policy",
         "libselinux",
     ],
-    host_supported: false,
 }

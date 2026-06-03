@@ -17,7 +17,7 @@
 
 use std::os::fd::RawFd;
 
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use clap::Parser;
 use flatbuffers::FlatBufferBuilder;
 use log::{error, info};

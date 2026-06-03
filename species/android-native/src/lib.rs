@@ -237,6 +237,7 @@ impl Species for App {
             subspecies_name,
             latency_ms,
         };
+
         if let Err(err) = atom.stats_write() {
             log::error!("Error logging the NativeSubspeciesZygoteForked Atom: {err}");
         }
@@ -381,6 +382,7 @@ impl Species for App {
         else {
             panic!("Invalid spawn payload for species {}: {:?}", self.name(), payload);
         };
+
         // We install this seccomp filter here and not in `set_seccomp_filters()` since a
         // `setresuid(2)` call follows the `set_seccomp_filters()` call, and the specified UID is
         // not in [uid_gid_min, uid_gid_max].

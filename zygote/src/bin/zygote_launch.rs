@@ -22,8 +22,8 @@ use clap::Parser;
 use zygote::species;
 use zygote_core::{init_reporting, log_level_parser, trace_level_parser};
 use zygote_messages::{
-    FromParcel, Message, SpawnParamsCommon, SpawnPayloadParser, ToParcel, TryToParcel,
-    MESSAGE_BUFFER_INIT,
+    FromParcel, MESSAGE_BUFFER_INIT, Message, SpawnParamsCommon, SpawnPayloadParser, ToParcel,
+    TryToParcel,
 };
 
 // The documentation string for this struct appears as the help message on the

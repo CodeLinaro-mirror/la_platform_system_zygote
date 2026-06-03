@@ -138,11 +138,7 @@ fn marshal_string<'builder>(
 }
 
 fn unmarshal_capability_flags(cap: &RawCap) -> Option<CapabilityFlags> {
-    if *cap == RawCap::MAX {
-        None
-    } else {
-        Some(CapabilityFlags::from_bits_truncate(*cap))
-    }
+    if *cap == RawCap::MAX { None } else { Some(CapabilityFlags::from_bits_truncate(*cap)) }
 }
 
 fn unmarshal_libapp_args<'a>(
@@ -730,7 +726,7 @@ impl SpawnPayloadParser {
 trait ToPacked<'builder> {
     type PackedType: flatbuffers::Push;
     fn to_packed(&self, builder: &mut flatbuffers::FlatBufferBuilder<'builder>)
-        -> Self::PackedType;
+    -> Self::PackedType;
 }
 
 impl<'builder> ToPacked<'builder> for &String {

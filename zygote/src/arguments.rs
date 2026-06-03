@@ -15,7 +15,7 @@
 
 //! Code for capturing the address of ARGV.
 
-use core::ffi::{c_char, c_int, CStr};
+use core::ffi::{CStr, c_char, c_int};
 use std::sync::Mutex;
 
 pub(crate) static ARG: Mutex<Option<ArgumentRegion>> = Mutex::new(None);

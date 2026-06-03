@@ -17,10 +17,10 @@
 //! creation details, and control flow transfer mechanism utilized by different
 //! clients of the Zygote process server architecture.
 
-use core::ffi::{c_int, CStr};
+use core::ffi::{CStr, c_int};
 use std::{env, fmt::Debug, path::Path};
 
-use libloading::os::unix::{Library, Symbol, RTLD_GLOBAL, RTLD_NOW};
+use libloading::os::unix::{Library, RTLD_GLOBAL, RTLD_NOW, Symbol};
 use thiserror::Error;
 
 use crate::file_descriptors;

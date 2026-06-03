@@ -38,9 +38,8 @@ use zerocopy::IntoBytes;
 
 use crate::species::SpeciesPtr;
 use zygote_sys::{
-    self as sys,
-    procfs::{debug_assert_single_threaded, get_proc_fd_link_info, ProcFdIterator, ProcFsError},
-    AsCStr, CStringBuffer, BUFFER_SIZE_STRINGS,
+    self as sys, AsCStr, BUFFER_SIZE_STRINGS, CStringBuffer,
+    procfs::{ProcFdIterator, ProcFsError, debug_assert_single_threaded, get_proc_fd_link_info},
 };
 
 const DYNAMIC_ALLOW_LIST_SIZE: usize = 64;
@@ -1084,10 +1083,10 @@ impl FileDescriptorRegistry {
 mod test {
     use std::{fs::File, os::fd::AsRawFd};
 
-    use zygote_core::test::{manage_test, ZygoteBinaryPaths};
+    use zygote_core::test::{ZygoteBinaryPaths, manage_test};
     use zygote_sys::{
-        self as sys, create_abstract_socket, create_bound_socket, procfs::get_executable_path,
-        AsCStr,
+        self as sys, AsCStr, create_abstract_socket, create_bound_socket,
+        procfs::get_executable_path,
     };
 
     use crate::{

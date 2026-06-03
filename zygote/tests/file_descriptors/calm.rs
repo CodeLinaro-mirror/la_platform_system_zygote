@@ -24,7 +24,7 @@ use rustix::fd::IntoRawFd;
 
 use zygote::{
     assert_ok,
-    file_descriptors::{self, assert_fd_open_to, Action, FileDescriptorRegistry, ForkType},
+    file_descriptors::{self, Action, FileDescriptorRegistry, ForkType, assert_fd_open_to},
     species::link_library_and_extract_constructor,
 };
 use zygote_core::test;

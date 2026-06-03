@@ -40,8 +40,8 @@ fn main() -> Result<()> {
 /// The server is constructed in, and the child-side thunk returned from, this
 /// frame to ensure that the configuration and server resources are dropped
 /// before the thunk is evaluated.
-fn run_server(
-) -> std::result::Result<Option<impl FnOnce() -> Infallible>, zygote::server::ServerError> {
+fn run_server()
+-> std::result::Result<Option<impl FnOnce() -> Infallible>, zygote::server::ServerError> {
     let config = zygote::config::Server::parse();
 
     let _trace_guard =

@@ -20,7 +20,7 @@ use std::{
     time::Duration,
 };
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use tempfile::tempdir;
 
 use zygote_core::test::ZygoteBinaryPaths;

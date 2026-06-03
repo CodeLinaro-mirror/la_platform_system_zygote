@@ -22,8 +22,8 @@ use std::{convert::Infallible, ffi::OsStr, os::fd::RawFd, path::Path, time::Inst
 
 use arrayvec::ArrayVec;
 use libloading::os::unix::{Library, RTLD_GLOBAL, RTLD_NOW};
+use log::{error, info, warn};
 use thiserror::Error;
-use tracing::{error, info, warn};
 
 #[allow(unused_imports)]
 use crate::debug_assert_ok;

@@ -117,24 +117,12 @@ rust_binary {
                 "libatrace_tracing_subscriber",
             ],
         },
-    },
-    arch: {
-        arm: {
+        android32: {
             init_rc: [
                 "zygote_next32.rc",
             ],
         },
-        x86: {
-            init_rc: [
-                "zygote_next32.rc",
-            ],
-        },
-        arm64: {
-            init_rc: [
-                "zygote_next64.rc",
-            ],
-        },
-        x86_64: {
+        android64: {
             init_rc: [
                 "zygote_next64.rc",
             ],

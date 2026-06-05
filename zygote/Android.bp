@@ -118,9 +118,28 @@ rust_binary {
             ],
         },
     },
-    init_rc: [
-        "zygote_next.rc",
-    ],
+    arch: {
+        arm: {
+            init_rc: [
+                "zygote_next32.rc",
+            ],
+        },
+        x86: {
+            init_rc: [
+                "zygote_next32.rc",
+            ],
+        },
+        arm64: {
+            init_rc: [
+                "zygote_next64.rc",
+            ],
+        },
+        x86_64: {
+            init_rc: [
+                "zygote_next64.rc",
+            ],
+        },
+    },
 }
 
 rust_binary {

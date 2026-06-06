@@ -17,24 +17,46 @@
 
 use std::os::fd::RawFd;
 
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use clap::Parser;
 use flatbuffers::FlatBufferBuilder;
 use log::{error, info};
 
+use zygote_core::{init_reporting, log_level_parser, trace_level_parser};
+use zygote_messages::{self as messages, FromParcel, Message, MessageParser, TryToParcel};
 use zygote_sys as sys;
 
-use zygote::{
-    config,
-    messages::{self, FromParcel, Message, TryToParcel},
-};
+// The documentation string for this struct appears as the help message on the
+// command line, so the programmer-facing documentation is left as a regular
+// comment:
+//
+// Configuration values used by the Zygote command line interface.  This API
+// is temporary as the message types evolve.
+//
+/// Send messages to a Zygote server
+#[derive(Debug, Parser)]
+pub struct Cli {
+    /// Controls verbosity of logging; defaults to Warn; flag with no argument sets Debug
+    #[arg(long, alias("verbose"), short_alias('v'), num_args(0..=1), default_value("2"), default_missing_value("4"), value_parser(log_level_parser))]
+    pub log_level: log::LevelFilter,
+
+    /// Controls verbosity of tracing; defaults to Info; flag with no argument sets Trace
+    #[arg(long, num_args(0..=1), default_value("3"), default_missing_value("5"), value_parser(trace_level_parser))]
+    pub trace_level: tracing::level_filters::LevelFilter,
+
+    /// A path to the target Zygote's server socket; Abstract sockets are not
+    /// currently supported.
+    #[arg(required(true))]
+    pub socket: String,
+
+    /// Name of command and arguments to send
+    #[command(subcommand)]
+    pub command: MessageParser,
+}
 
 fn main() -> Result<()> {
-    let config = config::Cli::parse();
-
-    logger::init(
-        logger::Config::default().with_tag_on_device("zygote_cli").with_max_level(config.log_level),
-    );
+    let config = Cli::parse();
+    let _trace_guard = init_reporting("zygote_cli", config.log_level, config.trace_level);
 
     let builder = config.command.try_to_parcel()?;
 
@@ -45,24 +67,28 @@ fn main() -> Result<()> {
     Ok(())
 }
 
-fn get_client_socket(path_str: &String) -> Result<RawFd> {
-    let socket_path = std::path::Path::new(path_str);
-    if socket_path.exists() {
-        let client_socket = sys::socket(libc::AF_UNIX, libc::SOCK_SEQPACKET, 0)?;
-        let socket_addr = sys::bound_socket_address(path_str, libc::AF_UNIX as libc::sa_family_t);
-
-        sys::connect(client_socket, &socket_addr)?;
-
-        Ok(client_socket)
+fn get_client_socket(socket_str: &String) -> Result<RawFd> {
+    let socket_addr = if let Some(abs_socket_addr) = socket_str.strip_prefix("@") {
+        sys::abstract_socket_address(abs_socket_addr, libc::AF_UNIX as libc::sa_family_t)?
     } else {
-        bail!("Zygote server socket path does not exist")
-    }
+        let socket_path = std::path::Path::new(socket_str);
+        if socket_path.exists() {
+            sys::bound_socket_address(socket_str, libc::AF_UNIX as libc::sa_family_t)?
+        } else {
+            bail!("Zygote server socket path does not exist");
+        }
+    };
+
+    let client_socket = sys::socket(libc::AF_UNIX, libc::SOCK_SEQPACKET, 0)?;
+    sys::connect(client_socket, &socket_addr)?;
+    Ok(client_socket)
 }
 
 fn handle_command_transaction(builder: FlatBufferBuilder, client_socket: RawFd) -> Result<()> {
     sys::sendmsg(client_socket, builder.finished_data())?;
 
-    let (_, response_buffer) = sys::recvmsg::<{ messages::MESSAGE_BUFFER_SIZE }>(client_socket)?;
+    let (_, response_buffer) =
+        sys::recvmsg::<messages::MessageBuffer, { messages::MESSAGE_BUFFER_SIZE }>(client_socket)?;
 
     let response = Message::try_from_parcel(&response_buffer)?;
     match response {

@@ -18,16 +18,18 @@
 //! This executable can be used to preload and initialize resources before
 //! forking child processes.
 
+use std::convert::Infallible;
+
 use anyhow::Result;
 use clap::Parser;
 
+use zygote::server;
 use zygote_sys as sys;
 
-use zygote::{config, server};
-
+#[allow(unreachable_code)]
 fn main() -> Result<()> {
-    if let Some(thunk) = run_server() {
-        thunk()
+    if let Some(thunk) = run_server()? {
+        thunk();
     }
 
     Ok(())
@@ -38,17 +40,28 @@ fn main() -> Result<()> {
 /// The server is constructed in, and the child-side thunk returned from, this
 /// frame to ensure that the configuration and server resources are dropped
 /// before the thunk is evaluated.
-fn run_server() -> Option<impl FnOnce()> {
-    let config = config::Server::parse();
+fn run_server()
+-> std::result::Result<Option<impl FnOnce() -> Infallible>, zygote::server::ServerError> {
+    let config = zygote::config::Server::parse();
 
-    logger::init(
-        logger::Config::default()
-            .with_tag_on_device(config.name.clone())
-            .with_max_level(config.log_level),
-    );
+    let _trace_guard =
+        zygote_core::init_reporting(config.name.as_bytes(), config.log_level, config.trace_level);
 
-    log::info!("Starting Zygote server ({}) with PID {}", config.name, sys::getpid());
+    config.species()?.on_start();
 
-    let mut server = server::Server::new(&config);
-    server.serve()
+    log::info!("Native Zygote: Starting server ({}) with PID {}", config.name, sys::getpid());
+
+    let mut server = server::Server::new(&config).map_err(|error| {
+        log::error!("Native Zygote: Error constructing server: {error}");
+        error
+    })?;
+
+    let serve_result = server.serve().map_err(|error| {
+        log::error!("Native Zygote: Error encountered while running server: {error}");
+        error
+    });
+
+    log::info!("Native Zygote: Exiting server");
+
+    serve_result
 }

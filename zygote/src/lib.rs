@@ -15,15 +15,50 @@
 
 //! Implementation of a fully native Zygote architecture.
 //!
-//! This library contains the logic used by the Zygote executable.
+//! This library contains the logic used by the Zygote server and executables.
 
-#[cfg(any(test, feature = "test"))]
-pub mod test;
+use core::ffi::{c_char, c_int};
 
-pub mod child_process;
+macro_rules! span_scope {
+    ($name:expr) => {
+        let _span_guard = tracing::span!(tracing::Level::TRACE, $name).entered();
+    };
+    ($name:expr, $($fields:tt)*) => {
+        let _span_guard = tracing::span!(tracing::Level::TRACE, $name, $($fields)*).entered();
+    };
+}
+
+/// Panic if the [`Result`] is [`Err`].
+#[macro_export]
+macro_rules! assert_ok {
+    ($result:expr) => {
+        match $result {
+            Ok(_) => {}
+            Err(err_val) => {
+                panic!("Assertion failed: Expected Ok but received Err({:?})", err_val);
+            }
+        }
+    };
+}
+
+/// Panic if the [`Result`] is [`Err`].
+#[macro_export]
+macro_rules! debug_assert_ok {
+    ($result:expr) => {
+        if cfg!(debug_assertions) {
+            assert_ok!($result);
+        }
+    };
+}
+
+pub(crate) mod arguments;
+pub(crate) mod child_process;
 pub mod config;
 pub mod file_descriptors;
-pub mod introspection;
-pub mod messages;
 pub mod server;
 pub mod species;
+
+#[unsafe(link_section = ".init_array")]
+#[used]
+static CONSTRUCTOR_PTR: unsafe extern "C" fn(c_int, *mut *mut c_char, *mut *mut c_char) =
+    arguments::args_initializer;

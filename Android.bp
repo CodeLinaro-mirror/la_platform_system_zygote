@@ -17,18 +17,54 @@ package {
     default_applicable_licenses: ["Android-Apache-2.0"],
 }
 
+rust_defaults {
+    name: "zygote_defaults",
+    host_supported: true,
+    edition: "2024",
+    product_variables: {
+        eng: {
+            flags: [
+                "-C debug-assertions",
+            ],
+        },
+    },
+}
+
+rust_defaults {
+    name: "zygote_defaults_device_only",
+    defaults: ["zygote_defaults"],
+    host_supported: false,
+}
+
 phony {
     name: "zygote_all",
     required: [
-        "libcapwrap",
         "libmemmark",
         "libzygote",
+        "libzygote_core",
         "libzygote_sys",
+        "libzygote_messages",
         "libzygote_test",
+        "libzygote_species_mock",
+        "libzygote_species_libapp",
+        "libzygote_species_android_native",
+        "zygote_core_unit_tests",
         "zygote_cli",
         "zygote_launch",
+        "zygote_messages_unit_tests",
         "zygote_next",
+        "zygote_host_tests",
+    ],
+}
+
+phony {
+    name: "zygote_host_tests",
+    required: [
         "zygote_next_unit_tests",
         "zygote_next_integration_test_fd_no_panic",
+        "zygote_next_integration_test_server",
+        "zygote_core_unit_tests",
+        "zygote_messages_unit_tests",
+        "zygote_sys_unit_tests",
     ],
 }

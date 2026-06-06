@@ -15,29 +15,54 @@
 
 package {
     default_applicable_licenses: ["Android-Apache-2.0"],
+    default_team: "trendy_team_system_performance",
+}
+
+rust_defaults {
+    name: "libzygote_sys_defaults",
+    defaults: ["zygote_defaults"],
+    srcs: [
+        "src/lib.rs",
+    ],
+    rustlibs: [
+        "libarrayvec",
+        "libgoogletest_rust",
+        "liblibc",
+        "librand",
+        "libstatic_assertions",
+        "libthiserror",
+        "libzerocopy",
+    ],
+    target: {
+        android: {
+            rustlibs: [
+                "libprocessgroup_rust",
+                "libselinux_bindgen",
+            ],
+            shared_libs: [
+                "libdl_android",
+                "libprocessgroup",
+                "libselinux",
+            ],
+        },
+    },
 }
 
 rust_library {
     name: "libzygote_sys",
     crate_name: "zygote_sys",
-    host_supported: true,
-    edition: "2021",
-    srcs: [
-        "src/lib.rs",
-    ],
+    defaults: ["libzygote_sys_defaults"],
+}
+
+//
+// Tests
+//
+
+rust_test_host {
+    name: "zygote_sys_unit_tests",
+    defaults: ["libzygote_sys_defaults"],
     rustlibs: [
-        "libanyhow",
-        "libarrayvec",
-        "liblibc",
-        "libstatic_assertions",
-        "libzerocopy",
+        "libzygote_core",
     ],
-    target: {
-        android: {
-            shared_libs: [
-                "libdl_android",
-                "libprocessgroup",
-            ],
-        },
-    },
+    test_suites: ["general-tests"],
 }

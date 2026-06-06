@@ -15,20 +15,15 @@
 
 package {
     default_applicable_licenses: ["Android-Apache-2.0"],
+    default_team: "trendy_team_system_performance",
 }
 
-rust_library {
+rust_ffi_shared {
     name: "libmemmark",
     crate_name: "memmark",
     host_supported: true,
-    edition: "2021",
+    edition: "2024",
     srcs: [
         "src/lib.rs",
     ],
-    shared: {
-        enabled: true,
-        srcs: [
-            "src/lib.rs",
-        ],
-    },
 }

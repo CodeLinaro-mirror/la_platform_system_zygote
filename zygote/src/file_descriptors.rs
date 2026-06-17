@@ -39,7 +39,7 @@ use zerocopy::IntoBytes;
 use crate::species::SpeciesPtr;
 use zygote_sys::{
     self as sys, AsCStr, BUFFER_SIZE_STRINGS, CStringBuffer,
-    procfs::{ProcFdIterator, ProcFsError, debug_assert_single_threaded, get_proc_fd_link_info},
+    procfs::{ProcFdIterator, ProcFsError, get_proc_fd_link_info},
 };
 
 const DYNAMIC_ALLOW_LIST_SIZE: usize = 64;
@@ -834,8 +834,6 @@ impl FileDescriptorRegistry {
     ///   * A file descriptor's saved state is not equal to the current state
     #[tracing::instrument(level = "trace", skip_all)]
     pub fn audit(&self) -> AuditResult<()> {
-        debug_assert_single_threaded();
-
         for item in
             self.data.iter().filter(|entry| !entry.closed()).zip_longest(ProcFdIterator::new()?)
         {
@@ -899,8 +897,6 @@ impl FileDescriptorRegistry {
     /// performed immediately after a fork event.
     #[tracing::instrument(level = "trace", skip(self))]
     pub fn execute_actions(&mut self, fork_type: ForkType) -> FdRegistryResult<()> {
-        debug_assert_single_threaded();
-
         let dev_null_fd = sys::open(DEV_NULL_PATH_C, libc::O_RDWR | libc::O_CLOEXEC, None)
             .map_err(FdRegistryError::DevNullFailure)?;
 
@@ -942,8 +938,6 @@ impl FileDescriptorRegistry {
     /// `Reopen` actions.
     #[tracing::instrument(level = "trace", skip_all)]
     pub fn override_and_close(&mut self) -> FdRegistryResult<()> {
-        debug_assert_single_threaded();
-
         for entry in &mut self.data {
             entry.override_and_close()?;
         }
@@ -955,8 +949,6 @@ impl FileDescriptorRegistry {
     /// Adds a file descriptor to the registry and associates it with the
     /// provided action.
     pub fn register(&mut self, fd: RawFd, action: Action) -> FdRegistryResult<()> {
-        debug_assert_single_threaded();
-
         match self.data.binary_search_by(|entry| entry.fd.cmp(&fd)) {
             Ok(entry_index) => {
                 if self.data[entry_index].closed() {
@@ -999,8 +991,7 @@ impl FileDescriptorRegistry {
     /// descriptors using a default action.
     #[tracing::instrument(level = "trace", skip_all)]
     pub fn register_new(&mut self) -> FdRegistryResult<()> {
-        debug_assert_single_threaded();
-        assert!(self.data.is_sorted_by_key(|entry| entry.fd));
+        debug_assert!(self.data.is_sorted_by_key(|entry| entry.fd));
 
         let mut registry_index: usize = 0;
         let num_preexisting_entries = self.data.len();
@@ -1147,43 +1138,47 @@ mod test {
 
     #[test]
     fn registry_allow_lists() {
-        let paths = ZygoteBinaryPaths::new().unwrap();
+        manage_test(|| {
+            let paths = ZygoteBinaryPaths::new().unwrap();
 
-        // SAFETY: The build system is responsible for placing the Mock species' library in this location.
-        let turtle = unsafe { link_library_and_extract_constructor(paths.libzygote_species_mock) }
-            .unwrap()();
+            // SAFETY: The build system is responsible for placing the Mock species' library in this location.
+            let turtle = unsafe { link_library_and_extract_constructor(paths.libzygote_species_mock) }
+                .unwrap()();
 
-        let mut registry = FileDescriptorRegistry::new(turtle).expect("Failed to create registry");
+            let mut registry = FileDescriptorRegistry::new(turtle).expect("Failed to create registry");
 
-        // Test allow_file
-        let file_path = "/test/allowed/file".to_string();
-        registry.allow_file(file_path.clone());
-        assert!(registry.allowed_file_paths.contains(&file_path));
+            // Test allow_file
+            let file_path = "/test/allowed/file".to_string();
+            registry.allow_file(file_path.clone());
+            assert!(registry.allowed_file_paths.contains(&file_path));
 
-        // Test allow_abstract_socket
-        let socket_name = "test_abstract_socket".to_string();
-        registry.allow_abstract_socket(socket_name.clone());
-        assert!(registry.allowed_socket_names.contains(&socket_name));
-        assert!(registry.bound_abstract_socket_is_allowed(&socket_name));
+            // Test allow_abstract_socket
+            let socket_name = "test_abstract_socket".to_string();
+            registry.allow_abstract_socket(socket_name.clone());
+            assert!(registry.allowed_socket_names.contains(&socket_name));
+            assert!(registry.bound_abstract_socket_is_allowed(&socket_name));
 
-        // Test allow_bound_socket
-        let socket_path = "/test/bound/socket".to_string();
-        registry.allow_bound_socket(socket_path.clone());
-        assert!(registry.allowed_socket_paths.contains(&socket_path));
+            // Test allow_bound_socket
+            let socket_path = "/test/bound/socket".to_string();
+            registry.allow_bound_socket(socket_path.clone());
+            assert!(registry.allowed_socket_paths.contains(&socket_path));
+        });
     }
 
     #[test]
     fn registry_initial_state() {
-        let paths = ZygoteBinaryPaths::new().unwrap();
-        // SAFETY: The build system is responsible for placing the Mock species' library in this location.
-        let turtle = unsafe { link_library_and_extract_constructor(paths.libzygote_species_mock) }
-            .unwrap()();
+        manage_test(|| {
+            let paths = ZygoteBinaryPaths::new().unwrap();
+            // SAFETY: The build system is responsible for placing the Mock species' library in this location.
+            let turtle = unsafe { link_library_and_extract_constructor(paths.libzygote_species_mock) }
+                .unwrap()();
 
-        let registry = FileDescriptorRegistry::new(turtle).unwrap();
-        // Stdio should be registered
-        assert_eq!(registry.data.len(), 3);
-        assert_eq!(registry.data[0].fd, 0);
-        assert_eq!(registry.data[1].fd, 1);
-        assert_eq!(registry.data[2].fd, 2);
+            let registry = FileDescriptorRegistry::new(turtle).unwrap();
+            // Stdio should be registered
+            assert_eq!(registry.data.len(), 3);
+            assert_eq!(registry.data[0].fd, 0);
+            assert_eq!(registry.data[1].fd, 1);
+            assert_eq!(registry.data[2].fd, 2);
+        });
     }
 }

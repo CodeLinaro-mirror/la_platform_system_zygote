@@ -109,7 +109,7 @@ pub trait Species: std::fmt::Debug {
     fn bound_socket_path_is_allowed(
         &self,
         context: crate::file_descriptors::Context,
-        name: &str,
+        path: &str,
     ) -> bool;
 
     /// Clone the species's state.

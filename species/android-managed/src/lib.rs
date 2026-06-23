@@ -24,6 +24,8 @@ use zygote::{
 use zygote_messages::{self as messages, SpawnParamsCommon, SpawnPayload};
 use zygote_sys::{self as sys, procfs::debug_assert_single_threaded};
 
+mod registrar;
+
 /// Behaviors for launching managed Android applications.
 #[derive(Debug)]
 pub struct App;

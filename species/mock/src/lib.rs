@@ -20,7 +20,7 @@ use core::ffi::CStr;
 use itertools::Itertools;
 
 use zygote::{
-    file_descriptors::Action as FDAction,
+    file_descriptors::{Action as FDAction, Context},
     species::{AllowListEntry, Species, SpeciesPtr},
 };
 use zygote_messages::{self as messages, SpawnParamsCommon, SpawnPayload};
@@ -50,28 +50,36 @@ pub struct Turtle {
 }
 
 impl Species for Turtle {
-    fn bound_abstract_socket_is_allowed(&self, name: &str) -> bool {
+    fn bound_abstract_socket_is_allowed(&self, _context: Context, name: &str) -> bool {
         ALLOWED_SOCKET_NAMES.iter().contains(name)
     }
 
-    fn bound_socket_path_is_allowed(&self, path: &str) -> bool {
+    fn bound_socket_path_is_allowed(&self, _context: Context, path: &str) -> bool {
         ALLOWED_SOCKET_PATHS.iter().contains(path)
-    }
-
-    fn capture_reinitialization_data(&mut self) {
-        // Nothing to do here
     }
 
     fn clone(&self) -> SpeciesPtr {
         Box::new(Self { foo: self.foo })
     }
 
-    fn file_is_allowed(&self, path: &CStr) -> bool {
-        ALLOWED_FILE_PATHS.iter().contains(path)
+    fn file_is_allowed(&self, context: Context, path: &CStr) -> bool {
+        if context == Context::PostSpeciation {
+            true
+        } else {
+            ALLOWED_FILE_PATHS.iter().contains(path)
+        }
     }
 
-    fn get_file_action(&self, path: &CStr) -> Option<FDAction> {
-        ALLOWED_FILE_PATHS.iter().find(|entry| entry.data == path).map(|entry| entry.action)
+    fn get_file_action(&self, context: Context, path: &CStr) -> Option<FDAction> {
+        if context == Context::PostSpeciation {
+            Some(FDAction::Ignore)
+        } else {
+            ALLOWED_FILE_PATHS.iter().find(|entry| entry.data == path).map(|entry| entry.action)
+        }
+    }
+
+    fn get_peer_socket_action(&self, _context: Context, path: &str) -> Option<FDAction> {
+        ALLOWED_SOCKET_PATHS.iter().find(|entry| entry.data == path).map(|entry| entry.action)
     }
 
     fn gestate(&self, _spawn_params: &SpawnParamsCommon, spawn_payload: &SpawnPayload) -> ! {
@@ -83,10 +91,6 @@ impl Species for Turtle {
         }
     }
 
-    fn get_peer_socket_action(&self, path: &str) -> Option<FDAction> {
-        ALLOWED_SOCKET_PATHS.iter().find(|entry| entry.data == path).map(|entry| entry.action)
-    }
-
     fn is_spawn_payload_type(&self, message: &messages::SpawnPayload) -> bool {
         matches!(message, SpawnPayload::Mock { .. })
     }
@@ -95,8 +99,12 @@ impl Species for Turtle {
         "turtle"
     }
 
-    fn peer_socket_path_is_allowed(&self, path: &str) -> bool {
+    fn peer_socket_path_is_allowed(&self, _context: Context, path: &str) -> bool {
         ALLOWED_SOCKET_PATHS.iter().any(|entry| entry.data == path)
+    }
+
+    fn prefork(&mut self) {
+        // Nothing to do here
     }
 
     fn preload(&self) -> Result<(), zygote::species::Error> {

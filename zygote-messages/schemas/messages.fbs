@@ -26,6 +26,8 @@ table SpawnAndroidNative {
     target_sdk_version: int32;
     runtime_flags: uint32;
     top_app: bool;
+    instruction_set: string;
+    app_data_dir: string;
 }
 
 table SpawnSubspeciesAndroidNative {
@@ -43,6 +45,8 @@ table SpawnSubspeciesAndroidNative {
     uid_gid_max: uint32;
     reserved_address: uint64;
     reserved_size: uint64;
+    instruction_set: string;
+    app_data_dir: string;
 }
 
 table SpawnMock {

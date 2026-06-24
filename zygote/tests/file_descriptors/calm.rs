@@ -24,7 +24,9 @@ use rustix::fd::IntoRawFd;
 
 use zygote::{
     assert_ok,
-    file_descriptors::{self, Action, FileDescriptorRegistry, ForkType, assert_fd_open_to},
+    file_descriptors::{
+        self, Action, Context, FileDescriptorRegistry, ForkType, assert_fd_open_to,
+    },
     species::link_library_and_extract_constructor,
 };
 use zygote_core::test;
@@ -97,7 +99,7 @@ fn test_file_descriptor_registry() -> Result<(), std::io::Error> {
         registry.register(abstract_socket_3.as_raw_fd(), Action::Ignore).unwrap();
 
         // Test automatic registration of new file descriptors.
-        registry.register_new().unwrap();
+        registry.register_new(Context::ServerNew).unwrap();
 
         /*
          * Test action handling

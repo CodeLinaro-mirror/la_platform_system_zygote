@@ -21,7 +21,8 @@ use std::{num::NonZeroUsize, os::unix::net::UnixDatagram};
 use itertools::Itertools;
 
 use native_activity_thread::{
-    RelroInfo, app_process_init, get_or_init_debuggable, preload_lib, run_native_activity_thread,
+    RelroInfo, app_process_init, get_or_init_debuggable, preload_lib, preload_system_libraries,
+    run_native_activity_thread,
 };
 use processgroup::{
     processgroup::{cgroup, drop_task_profiles_resource_caching},
@@ -30,7 +31,7 @@ use processgroup::{
 use rustutils::android;
 
 use zygote::{
-    file_descriptors::Action as FDAction,
+    file_descriptors::{Action as FDAction, Context},
     species::{AllowListEntry, Species, SpeciesPtr},
 };
 use zygote_messages::{self as messages, SpawnParamsCommon, SpawnPayload};
@@ -141,40 +142,40 @@ pub struct App {
 }
 
 impl Species for App {
-    fn bound_abstract_socket_is_allowed(&self, _name: &str) -> bool {
+    fn bound_abstract_socket_is_allowed(&self, _context: Context, _name: &str) -> bool {
         false
     }
 
-    fn bound_socket_path_is_allowed(&self, _path: &str) -> bool {
+    fn bound_socket_path_is_allowed(&self, _context: Context, _path: &str) -> bool {
         false
-    }
-
-    fn capture_reinitialization_data(&mut self) {
-        debug_assert_single_threaded();
-
-        self.re_init_data = Some(ReInitData {
-            // SAFETY: This is called in a single-threaded context
-            fds_error_level: unsafe { android::process::fdsan_get_error_level() },
-        });
     }
 
     fn clone(&self) -> SpeciesPtr {
         Box::new(App { re_init_data: self.re_init_data.clone() })
     }
 
-    fn file_is_allowed(&self, path: &CStr) -> bool {
-        ALLOWED_FILE_PATHS.iter().contains(path)
+    fn file_is_allowed(&self, context: Context, path: &CStr) -> bool {
+        if context == Context::PostSpeciation {
+            true
+        } else {
+            ALLOWED_FILE_PATHS.iter().contains(path)
+        }
     }
 
     fn gestate(&self, spawn_params: &SpawnParamsCommon, spawn_payload: &SpawnPayload) -> ! {
         if let SpawnPayload::AndroidNative {
-            start_seq, target_sdk_version, runtime_flags, ..
+            start_seq,
+            target_sdk_version,
+            runtime_flags,
+            instruction_set,
+            app_data_dir,
+            ..
         } = spawn_payload
         {
             let scope_init =
                 tracing::span!(tracing::Level::TRACE, "AndroidNative::App::gestate").entered();
 
-            app_process_init(*target_sdk_version, *runtime_flags);
+            app_process_init(*target_sdk_version, *runtime_flags, *instruction_set, *app_data_dir);
 
             if let Some(priority) = spawn_params.priority_final
                 && sys::setpriority(libc::PRIO_PROCESS, 0, priority).is_err()
@@ -192,11 +193,15 @@ impl Species for App {
         }
     }
 
-    fn get_file_action(&self, path: &CStr) -> Option<FDAction> {
-        ALLOWED_FILE_PATHS.iter().find(|entry| entry.data == path).map(|entry| entry.action)
+    fn get_file_action(&self, context: Context, path: &CStr) -> Option<FDAction> {
+        if context == Context::PostSpeciation {
+            Some(FDAction::Ignore)
+        } else {
+            ALLOWED_FILE_PATHS.iter().find(|entry| entry.data == path).map(|entry| entry.action)
+        }
     }
 
-    fn get_peer_socket_action(&self, path: &str) -> Option<FDAction> {
+    fn get_peer_socket_action(&self, _context: Context, path: &str) -> Option<FDAction> {
         ALLOWED_SOCKET_PATHS.iter().find(|entry| entry.data == path).map(|entry| entry.action)
     }
 
@@ -269,11 +274,24 @@ impl Species for App {
         get_or_init_debuggable();
     }
 
-    fn peer_socket_path_is_allowed(&self, path: &str) -> bool {
+    fn peer_socket_path_is_allowed(&self, _context: Context, path: &str) -> bool {
         ALLOWED_SOCKET_PATHS.iter().contains(path)
     }
 
+    fn prefork(&mut self) {
+        debug_assert_single_threaded();
+
+        // SAFETY: The calling process is single-threaded.
+        unsafe { native_activity_thread::prefork() };
+
+        self.re_init_data = Some(ReInitData {
+            // SAFETY: This is called in a single-threaded context
+            fds_error_level: unsafe { android::process::fdsan_get_error_level() },
+        });
+    }
+
     fn preload(&self) -> Result<(), zygote::species::Error> {
+        preload_system_libraries();
         Ok(())
     }
 
@@ -378,6 +396,8 @@ impl Species for App {
             reserved_address,
             reserved_size,
             library_relro_path,
+            instruction_set,
+            app_data_dir,
         } = payload
         else {
             panic!("Invalid spawn payload for species {}: {:?}", self.name(), payload);
@@ -387,7 +407,7 @@ impl Species for App {
         // `setresuid(2)` call follows the `set_seccomp_filters()` call, and the specified UID is
         // not in [uid_gid_min, uid_gid_max].
         android::process::install_setuidgid_seccomp_filter(*uid_gid_min, *uid_gid_max);
-        app_process_init(*target_sdk_version, *runtime_flags);
+        app_process_init(*target_sdk_version, *runtime_flags, *instruction_set, *app_data_dir);
 
         let relro_info = match (
             NonZeroUsize::new(*reserved_address as usize),

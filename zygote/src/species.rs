@@ -99,13 +99,18 @@ impl<T: Debug + ?Sized + 'static> AllowListEntry<T> {
 /// of control flow.
 pub trait Species: std::fmt::Debug {
     /// Returns true if a bound abstract socket name is allowed to be registered
-    fn bound_abstract_socket_is_allowed(&self, name: &str) -> bool;
+    fn bound_abstract_socket_is_allowed(
+        &self,
+        context: crate::file_descriptors::Context,
+        name: &str,
+    ) -> bool;
 
     /// Returns true if a bound socket path is allowed to be registered
-    fn bound_socket_path_is_allowed(&self, name: &str) -> bool;
-
-    /// Gather data that will later be used to re-initialize the child process
-    fn capture_reinitialization_data(&mut self);
+    fn bound_socket_path_is_allowed(
+        &self,
+        context: crate::file_descriptors::Context,
+        name: &str,
+    ) -> bool;
 
     /// Clone the species's state.
     fn clone(&self) -> SpeciesPtr;
@@ -116,16 +121,24 @@ pub trait Species: std::fmt::Debug {
     }
 
     /// Returns true if the file is allowed to be registered
-    fn file_is_allowed(&self, path: &CStr) -> bool;
+    fn file_is_allowed(&self, context: crate::file_descriptors::Context, path: &CStr) -> bool;
 
     /// Take over control flow for the new process
     fn gestate(&self, spawn_params: &SpawnParamsCommon, spawn_payload: &SpawnPayload) -> !;
 
     /// Returns the default action for a given file path
-    fn get_file_action(&self, path: &CStr) -> Option<crate::file_descriptors::Action>;
+    fn get_file_action(
+        &self,
+        context: crate::file_descriptors::Context,
+        path: &CStr,
+    ) -> Option<crate::file_descriptors::Action>;
 
     /// Returns the default action for the given path to a connected socket
-    fn get_peer_socket_action(&self, path: &str) -> Option<crate::file_descriptors::Action>;
+    fn get_peer_socket_action(
+        &self,
+        context: crate::file_descriptors::Context,
+        path: &str,
+    ) -> Option<crate::file_descriptors::Action>;
 
     /// Return true if the provided payload is associated with this species
     fn is_spawn_payload_type(&self, message: &SpawnPayload) -> bool;
@@ -146,7 +159,15 @@ pub trait Species: std::fmt::Debug {
     fn on_fork_subspecies(&self, _process_name: &str, _latency_ms: i64) {}
 
     /// Returns true if a peer socket path is allowed to be registered
-    fn peer_socket_path_is_allowed(&self, name: &str) -> bool;
+    fn peer_socket_path_is_allowed(
+        &self,
+        context: crate::file_descriptors::Context,
+        name: &str,
+    ) -> bool;
+
+    /// Perform pre-fork preparation and gather data that will later be used to
+    /// re-initialize the child process.
+    fn prefork(&mut self);
 
     /// Called during server initialization (after `on_start` but before
     /// `on_server_ready`), this callback allows species to preload resources

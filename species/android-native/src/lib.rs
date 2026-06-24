@@ -35,7 +35,7 @@ use zygote::{
     species::{AllowListEntry, Species, SpeciesPtr},
 };
 use zygote_messages::{self as messages, SpawnParamsCommon, SpawnPayload};
-use zygote_sys::{self as sys, AsCStr, procfs::debug_assert_single_threaded};
+use zygote_sys::{self as sys, AsCStr, BUFFER_SIZE_DEFAULT, procfs::debug_assert_single_threaded};
 
 const AID_APP_START: i32 = 10000;
 
@@ -299,11 +299,11 @@ impl Species for App {
         let uid = spawn_params.uid.expect("No UID specified");
         let se_info = spawn_params.se_info.as_ref().expect("No SE Linux info specified");
 
-        let mut se_info_buffer = sys::BUFFER_INIT_CSTRING;
+        let mut se_info_buffer = sys::zeroed::Buffer::<BUFFER_SIZE_DEFAULT>::new();
         se_info_buffer[0..se_info.len()].copy_from_slice(se_info.as_bytes());
 
         let process_name = spawn_params.process_name.as_ref().expect("No process name specified");
-        let mut process_name_buffer = sys::BUFFER_INIT_CSTRING;
+        let mut process_name_buffer = sys::zeroed::Buffer::<BUFFER_SIZE_DEFAULT>::new();
         process_name_buffer[0..process_name.len()].copy_from_slice(process_name.as_bytes());
 
         sys::android::set_selinux_context(

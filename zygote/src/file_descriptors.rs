@@ -38,8 +38,9 @@ use zerocopy::IntoBytes;
 
 use crate::species::SpeciesPtr;
 use zygote_sys::{
-    self as sys, AsCStr, BUFFER_SIZE_STRINGS, CStringBuffer,
+    self as sys, AsCStr, BUFFER_SIZE_DEFAULT,
     procfs::{ProcFdIterator, ProcFsError, get_proc_fd_link_info},
+    zeroed,
 };
 
 /// The context in which file descriptors are being registered.
@@ -78,8 +79,8 @@ static ALLOWED_PEER_SOCKET_PATHS: &[&str] = &[];
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum SocketAddress {
-    Path(ArrayString<{ sys::BUFFER_SIZE_STRINGS }>),
-    Abstract(ArrayString<{ sys::BUFFER_SIZE_STRINGS }>),
+    Path(ArrayString<{ sys::BUFFER_SIZE_DEFAULT }>),
+    Abstract(ArrayString<{ sys::BUFFER_SIZE_DEFAULT }>),
 }
 
 impl fmt::Display for SocketAddress {
@@ -156,7 +157,7 @@ enum FileDescriptorInfo {
     File {
         dev: u64,
         inode: u64,
-        path: CStringBuffer,
+        path: zeroed::Buffer,
         fd_flags: c_int,
         /// Flags set via the [`libc::open`] function
         fs_flags_open: c_int,
@@ -309,7 +310,7 @@ impl FileDescriptorInfo {
                 // paths.
                 ArrayString::from(std::str::from_utf8(text)?).map_err(|_| {
                     FileDescriptorInfoError::NameBufferTooSmall {
-                        buffer_size: BUFFER_SIZE_STRINGS,
+                        buffer_size: BUFFER_SIZE_DEFAULT,
                         name_size: text.len(),
                     }
                 })?,
@@ -319,7 +320,7 @@ impl FileDescriptorInfo {
                 // from_bytes_with_nul() to truncated that here.
                 ArrayString::from(CStr::from_bytes_with_nul(text)?.to_str()?).map_err(|_| {
                     FileDescriptorInfoError::NameBufferTooSmall {
-                        buffer_size: BUFFER_SIZE_STRINGS,
+                        buffer_size: BUFFER_SIZE_DEFAULT,
                         name_size: text.len(),
                     }
                 })?,

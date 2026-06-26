@@ -23,7 +23,7 @@ use std::{env, fmt::Debug, path::Path};
 use libloading::os::unix::{Library, RTLD_GLOBAL, RTLD_NOW, Symbol};
 use thiserror::Error;
 
-use crate::file_descriptors;
+use crate::file_descriptors::{Action, Context};
 use zygote_messages::{SpawnParamsCommon, SpawnPayload};
 
 /// Function name for the Species constructor in shared libraries.
@@ -53,9 +53,9 @@ pub enum Error {
 pub struct AllowListEntry<T: Debug + ?Sized + 'static> {
     /// Path, name, or other data associated with the entry.
     pub data: &'static T,
-    /// Action for the [`file_descriptors::FileDescriptorRegistry`] to take
-    /// after a fork.
-    pub action: file_descriptors::Action,
+    /// Action for the [`crate::file_descriptors::FileDescriptorRegistry`] to
+    /// take after a fork.
+    pub action: Action,
 
     /// A brief description of why the path/name is in the allow list.
     #[cfg(any(test, feature = "test"))]
@@ -81,7 +81,7 @@ impl<T: Debug + ?Sized + 'static> AllowListEntry<T> {
     #[allow(unused_variables)]
     pub const fn new(
         data: &'static T,
-        action: file_descriptors::Action,
+        action: Action,
         reason: &'static str,
         reviewer: &'static str,
         reviewed: &'static str,
@@ -99,18 +99,10 @@ impl<T: Debug + ?Sized + 'static> AllowListEntry<T> {
 /// of control flow.
 pub trait Species: std::fmt::Debug {
     /// Returns true if a bound abstract socket name is allowed to be registered
-    fn bound_abstract_socket_is_allowed(
-        &self,
-        context: crate::file_descriptors::Context,
-        name: &str,
-    ) -> bool;
+    fn bound_abstract_socket_is_allowed(&self, context: Context, name: &str) -> bool;
 
     /// Returns true if a bound socket path is allowed to be registered
-    fn bound_socket_path_is_allowed(
-        &self,
-        context: crate::file_descriptors::Context,
-        path: &str,
-    ) -> bool;
+    fn bound_socket_path_is_allowed(&self, context: Context, name: &str) -> bool;
 
     /// Clone the species's state.
     fn clone(&self) -> SpeciesPtr;
@@ -121,24 +113,16 @@ pub trait Species: std::fmt::Debug {
     }
 
     /// Returns true if the file is allowed to be registered
-    fn file_is_allowed(&self, context: crate::file_descriptors::Context, path: &CStr) -> bool;
+    fn file_is_allowed(&self, context: Context, path: &CStr) -> bool;
 
     /// Take over control flow for the new process
     fn gestate(&self, spawn_params: &SpawnParamsCommon, spawn_payload: &SpawnPayload) -> !;
 
     /// Returns the default action for a given file path
-    fn get_file_action(
-        &self,
-        context: crate::file_descriptors::Context,
-        path: &CStr,
-    ) -> Option<crate::file_descriptors::Action>;
+    fn get_file_action(&self, context: Context, path: &CStr) -> Option<Action>;
 
     /// Returns the default action for the given path to a connected socket
-    fn get_peer_socket_action(
-        &self,
-        context: crate::file_descriptors::Context,
-        path: &str,
-    ) -> Option<crate::file_descriptors::Action>;
+    fn get_peer_socket_action(&self, context: Context, path: &str) -> Option<Action>;
 
     /// Return true if the provided payload is associated with this species
     fn is_spawn_payload_type(&self, message: &SpawnPayload) -> bool;
@@ -159,11 +143,7 @@ pub trait Species: std::fmt::Debug {
     fn on_fork_subspecies(&self, _process_name: &str, _latency_ms: i64) {}
 
     /// Returns true if a peer socket path is allowed to be registered
-    fn peer_socket_path_is_allowed(
-        &self,
-        context: crate::file_descriptors::Context,
-        name: &str,
-    ) -> bool;
+    fn peer_socket_path_is_allowed(&self, context: Context, name: &str) -> bool;
 
     /// Perform pre-fork preparation and gather data that will later be used to
     /// re-initialize the child process.

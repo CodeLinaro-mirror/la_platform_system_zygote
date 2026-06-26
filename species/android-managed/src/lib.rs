@@ -17,6 +17,8 @@
 
 use core::ffi::{CStr, c_int};
 
+use thiserror::Error;
+
 use zygote::{
     file_descriptors::{Action as FDAction, Context},
     species::{Species, SpeciesPtr},
@@ -24,13 +26,34 @@ use zygote::{
 use zygote_messages::{self as messages, SpawnParamsCommon, SpawnPayload};
 use zygote_sys::{self as sys, procfs::debug_assert_single_threaded};
 
+mod arguments;
+mod arguments_builder;
 mod registrar;
+
+/// An Error type for the AndroidManaged library.
+#[derive(Debug, Error)]
+pub enum Error {
+    /// A failure was encountered when building the JVM
+    #[error(transparent)]
+    JvmFailure(#[from] jni::vm::JvmError),
+    /// A failure was encountered when watching a system property
+    #[error(transparent)]
+    PropertyWatchFailure(
+        #[from] rustutils::android::system_properties::error::PropertyWatcherError,
+    ),
+    /// A failure was encountered when reading a system property
+    #[error(transparent)]
+    SystemPropertyFailure(#[from] rustutils::android::system_properties::error::SysPropError),
+    /// A required system property was missing or empty.
+    #[error("Required system property {0} is empty or missing")]
+    MissingProperty(String),
+}
 
 /// Behaviors for launching managed Android applications.
 #[derive(Debug)]
 pub struct App;
 
-#[allow(unused)]
+#[allow(unused_variables)]
 impl Species for App {
     fn bound_abstract_socket_is_allowed(&self, context: Context, name: &str) -> bool {
         false

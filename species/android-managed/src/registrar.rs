@@ -51,6 +51,7 @@ macro_rules! reg_jni {
     }};
 }
 
+#[allow(unused)]
 const JNI_REGISTRY_FUNCTIONS: &[RegJNIRec] = &[
     reg_jni!(register_com_android_internal_os_ApplicationSharedMemory),
     reg_jni!(register_com_android_internal_os_RuntimeInit),
@@ -241,7 +242,7 @@ pub(crate) fn register_jni_functions(env: &mut JNIEnv) -> Result<(), Error> {
         let result = unsafe { (record.proc)(env) };
         if result < 0 {
             #[cfg(not(debug_assertions))]
-            return Err(Error);
+            return Err(Error {});
 
             #[cfg(debug_assertions)]
             return Err(Error(record.name));

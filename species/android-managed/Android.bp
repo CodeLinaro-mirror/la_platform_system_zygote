@@ -33,9 +33,11 @@ rust_ffi_shared {
     rustlibs: [
         "libcxx",
         "liblibc",
+        "libflags_rust",
         "libjni",
         "libjni_sys",
         "libprocessgroup_rust",
+        "librustutils",
         "libthiserror",
         "libtracing",
     ],

@@ -120,31 +120,53 @@ pub(crate) fn build_jvm_args<'a>(mode: RuntimeMode) -> Result<InitArgs<'a>> {
 
     InitArgsBuilder::new()
         .version(JNIVersion::V1_4)
-        .cond_options(
-            profile_boot_class_path,
-            &[
-                PS::FLAG_COMPILER,
-                "--count-hotness-in-compiled-code",
-                "-Xps-profile-boot-class-path",
-                "-Xps-profile-aot-code",
-                "-Xjitsaveprofilinginfo",
-            ],
-        )
-        .try_ite(
-            profile_boot_class_path
-                || aconfig::read_bool(aconfig::NAMESPACE_RNB, "enable_apex_image").unwrap_or(false),
-            |b| Ok(b.option("-Xforcejitzygote")),
-            |b| b.try_sysprop("dalvik.vm.boot-image", "-Ximage:", None),
+        // =======================
+        // Basic VM Configurations
+        // =======================
+        .cond_option(mode.is_init_server(), "-Xprimaryzygote")
+        .try_optional_block(system_properties::read("dalvik.vm.execution-mode")?, |b, mode| {
+            Ok(b.optional(ExecutionMode::from(mode).as_flag()))
+        })?
+        .option(format!(
+            "--cpu-abilist={}",
+            system_properties::read(CPU_ABILIST_SYSPROP_NAME)?
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| Error::MissingProperty(CPU_ABILIST_SYSPROP_NAME.to_owned()))?
+        ))
+        // Set the properties for locale
+        .option(format!("-Duser.locale={}", read_locale()?))
+        // Retrieve the build fingerprint and provide it to the runtime. That
+        // way, ANR dumps will contain the fingerprint and can be parsed.
+        //
+        // Fingerprints are potentially longer than PROPERTY_VALUE_MAX, so
+        // parseRuntimeOption() cannot be used here.
+        .try_sysprop("ro.build.fingerprint", "-Xfingerprint:", None)?
+        // Dalvik-cache pruning counter
+        .try_sysprop("dalvik.vm.zygote.max-boot-retry", "-Xzygote-max-boot-retry=", None)?
+        // If set, the property below can be used to enable core platform API violation reporting.
+        .try_sysprop(
+            "persist.debug.dalvik.vm.core_platform_api_policy",
+            "-Xcore-platform-api-policy:",
+            None,
         )?
-        .cond_option(
-            aconfig::read_bool(aconfig::NAMESPACE_RNB, "disable_lock_profiling").unwrap_or(false),
-            "-Xlockprofthreshold:0",
-        )
-        .cond_option(system_properties::read_bool("dalvik.vm.checkjni", false)?, "-Xcheck:jni")
+        // Native bridge library. "0" means that native bridge is disabled.
+        //
+        // Note: bridging is only enabled for the zygote. Other runs of
+        //       app_process may not have the permissions to mount etc.
+        .try_optional_block(system_properties::read("ro.dalvik.vm.native.bridge")?, |b, val| {
+            match val.as_str() {
+                "" | "0" => Ok(b),
+                val => Ok(b.option(format!("-XX:NativeBridge={val}"))),
+            }
+        })?
         .cond_option(
             !system_properties::read_bool("odsign.verification.success", false)?,
             "-Xdeny-art-apex-data-files",
         )
+        // ===============================
+        // Debugging, Tracing, & Profiling
+        // ===============================
+        .cond_option(system_properties::read_bool("dalvik.vm.checkjni", false)?, "-Xcheck:jni")
         .try_sysprop("dalvik.vm.jniopts", "-Xjniopts:", None)?
         // TODO: Add the exit, vprintf, and sensitiveThread callbacks
         .option("-verbose:gc")
@@ -158,7 +180,44 @@ pub(crate) fn build_jvm_args<'a>(mode: RuntimeMode) -> Result<InitArgs<'a>> {
         .try_sysprop("dalvik.vm.perfetto_hprof", "-XX:PerfettoHprof=", Some("true"))?
         // Enable PerfettoJavaHeapStackProf in the zygote
         .try_sysprop("dalvik.vm.perfetto_javaheap", "-XX:PerfettoJavaHeapStackProf=", Some("true"))?
-        .cond_option(mode.is_init_server(), "-Xprimaryzygote")
+        // Enable debugging only for apps forked from zygote.
+        .try_cond(mode.is_server(), |b| {
+            // Set the JDWP provider and required arguments. By default let the
+            // runtime choose how JDWP is implemented. When this is not set the
+            // runtime defaults to not allowing JDWP.
+            b.option("-XjdwpOptions:suspend=n,server=y")
+                .try_sysprop("dalvik.vm.jdwp-provider", "-XjdwpProvider:", Some("default"))?
+                // Only pass an explicit opaque-jni-ids to apps forked from a Zygote.
+                .try_sysprop("dalvik.vm.opaque-jni-ids", "-Xopaque-jni-ids:", Some("swapable"))
+        })?
+        // Trace files are stored in /data/misc/trace, which is writable only
+        // in debugging mode.
+        .try_cond(
+            system_properties::read_bool("ro.debuggable", false)?
+                && system_properties::read_bool("dalvik.vm.method-trace", false)?,
+            |b| {
+                Ok(b.option("-Xmethod-trace")
+                    .try_sysprop("dalvik.vm.method-trace-file", "-Xmethod-trace-file:", None)?
+                    // Property key is intentionally missing the 'e' from "size".
+                    .try_sysprop(
+                        "dalvik.vm.method-trace-file-siz",
+                        "-Xmethod-trace-file-size:",
+                        None,
+                    )?
+                    .cond_options(
+                        system_properties::read_bool("dalvik.vm.method-trace-stream", false)?,
+                        &["-Xmethod-trace-stream"],
+                    ))
+            },
+        )?
+        .cond_option(
+            aconfig::read_bool(aconfig::NAMESPACE_RNB, "disable_lock_profiling").unwrap_or(false),
+            "-Xlockprofthreshold:0",
+        )
+        .try_sysprop("dalvik.vm.lockprof.threshold", "-Xlockprofthreshold:", None)?
+        // =============================
+        // Runtime Memory, GC & Timeouts
+        // =============================
         //
         // The default starting and maximum size of the heap.  Larger values
         // should be specified in a product property override.
@@ -181,14 +240,26 @@ pub(crate) fn build_jvm_args<'a>(mode: RuntimeMode) -> Result<InitArgs<'a>> {
             "-XX:ForegroundHeapGrowthMultiplier=",
             None,
         )?
+        // Garbage-collection related options
+        .try_sysprop("dalvik.vm.gctype", "-Xgc:", None)?
+        // If it set, honor the "enable_generational_cc" device configuration;
+        // otherwise, let the runtime use its default behavior.
+        .optional_block(
+            aconfig::read_bool(aconfig::NAMESPACE_RNB, "enable_generational_cc"),
+            |b, &enabled| {
+                b.ite_options(enabled, &["-Xgc:generational_cc"], &["-Xgc:nogenerational_cc"])
+            },
+        )
+        .try_sysprop("dalvik.vm.backgroundgctype", "-XX:BackgroundGC=", None)?
+        .cond_option(system_properties::read_bool("ro.config.low_ram", false)?, "-XX:LowMemoryMode")
         //
         // Finalizer and thread suspend timeouts
         //
         .try_sysprop("dalvik.vm.finalizer-timeout-ms", "-XX:FinalizerTimeoutMs=", None)?
         .try_sysprop("dalvik.vm.thread-suspend-timeout-ms", "-XX:ThreadSuspendTimeout=", None)?
-        //
-        // JIT options
-        //
+        // ===================
+        // JIT & AOT Profiling
+        // ===================
         .try_sysprop("dalvik.vm.usejit", "-Xusejit:", None)?
         .try_sysprop("dalvik.vm.jitmaxsize", "-Xjitmaxsize:", None)?
         .try_sysprop("dalvik.vm.jitinitialsize", "-Xjitinitialsize:", None)?
@@ -197,15 +268,22 @@ pub(crate) fn build_jvm_args<'a>(mode: RuntimeMode) -> Result<InitArgs<'a>> {
         .option("-Xjitsaveprofilinginfo")
         .try_sysprop("dalvik.vm.jitprithreadweight", "-Xjitprithreadweight:", None)?
         .try_sysprop("dalvik.vm.jittransitionweight", "-Xjittransitionweight:", None)?
-        //
-        // Use default platform configuration as limits for madvising, when no
-        // properties are specified.
-        //
-        .try_sysprop("dalvik.vm.madvise.vdexfile.size", "-XMadviseWillNeedVdexFileSize:", None)?
-        .try_sysprop("dalvik.vm.madvise.odexfile.size", "-XMadviseWillNeedOdexFileSize:", None)?
-        //
-        // Profile related options
-        //
+        .cond_options(
+            profile_boot_class_path,
+            &[
+                PS::FLAG_COMPILER,
+                "--count-hotness-in-compiled-code",
+                "-Xps-profile-boot-class-path",
+                "-Xps-profile-aot-code",
+                "-Xjitsaveprofilinginfo",
+            ],
+        )
+        .try_ite(
+            profile_boot_class_path
+                || aconfig::read_bool(aconfig::NAMESPACE_RNB, "enable_apex_image").unwrap_or(false),
+            |b| Ok(b.option("-Xforcejitzygote")),
+            |b| b.try_sysprop("dalvik.vm.boot-image", "-Ximage:", None),
+        )?
         .try_sysprop(
             "dalvik.vm.hot-startup-method-samples",
             "-Xps-hot-startup-method-samples:",
@@ -219,32 +297,15 @@ pub(crate) fn build_jvm_args<'a>(mode: RuntimeMode) -> Result<InitArgs<'a>> {
         .try_sysprop("dalvik.vm.ps-min-save-period-ms", "-Xps-min-save-period-ms:", None)?
         .try_sysprop("dalvik.vm.ps-min-first-save-ms", "-Xps-min-first-save-ms:", None)?
         .try_sysprop("dalvik.vm.ps-inline-cache-threshold", "-Xps-inline-cache-threshold:", None)?
-        .cond_option(system_properties::read_bool("ro.config.low_ram", false)?, "-XX:LowMemoryMode")
-        // Garbage-collection related options
-        .try_sysprop("dalvik.vm.gctype", "-Xgc:", None)?
-        // If it set, honor the "enable_generational_cc" device configuration;
-        // otherwise, let the runtime use its default behavior.
-        .optional_block(
-            aconfig::read_bool(aconfig::NAMESPACE_RNB, "enable_generational_cc"),
-            |b, &enabled| {
-                b.ite_options(enabled, &["-Xgc:generational_cc"], &["-Xgc:nogenerational_cc"])
-            },
-        )
-        .try_sysprop("dalvik.vm.backgroundgctype", "-XX:BackgroundGC=", None)?
-        // Enable debugging only for apps forked from zygote.
-        .try_cond(mode.is_server(), |b| {
-            // Set the JDWP provider and required arguments. By default let the
-            // runtime choose how JDWP is implemented. When this is not set the
-            // runtime defaults to not allowing JDWP.
-            b.option("-XjdwpOptions:suspend=n,server=y")
-                .try_sysprop("dalvik.vm.jdwp-provider", "-XjdwpProvider:", Some("default"))?
-                // Only pass an explicit opaque-jni-ids to apps forked from a Zygote.
-                .try_sysprop("dalvik.vm.opaque-jni-ids", "-Xopaque-jni-ids:", Some("swapable"))
-        })?
-        .try_sysprop("dalvik.vm.lockprof.threshold", "-Xlockprofthreshold:", None)?
-        .try_optional_block(system_properties::read("dalvik.vm.execution-mode")?, |b, mode| {
-            Ok(b.optional(ExecutionMode::from(mode).as_flag()))
-        })?
+        //
+        // Use default platform configuration as limits for madvising, when no
+        // properties are specified.
+        //
+        .try_sysprop("dalvik.vm.madvise.vdexfile.size", "-XMadviseWillNeedVdexFileSize:", None)?
+        .try_sysprop("dalvik.vm.madvise.odexfile.size", "-XMadviseWillNeedOdexFileSize:", None)?
+        // ================
+        // Compiler Options
+        // ================
         //
         // Extra options for JIT
         //
@@ -280,13 +341,11 @@ pub(crate) fn build_jvm_args<'a>(mode: RuntimeMode) -> Result<InitArgs<'a>> {
             "dalvik.vm.inline-max-recursive-calls",
             "--inline-max-recursive-calls=",
         )?
-        // Copy the ISA variant
         .try_scoped_sysprop(
             PS::Compiler,
             &format!("dalvik.vm.isa.{ABI_STRING}.variant"),
             "--instruction-set-variant=",
         )?
-        // Copy the ISA features
         .try_scoped_sysprop(
             PS::Compiler,
             &format!("dalvik.vm.isa.{ABI_STRING}.features"),
@@ -315,11 +374,10 @@ pub(crate) fn build_jvm_args<'a>(mode: RuntimeMode) -> Result<InitArgs<'a>> {
                 "--generate-mini-debug-info",
             ],
         )
-        //
-        // Extra options; parse this late so it overrides others
-        //
         .try_extra_opts(Some(PS::Compiler), "dalvik.vm.dex2oat-flags")?
-        .try_extra_opts(None, "dalvik.vm.extra-opts")?
+        // ======================
+        // Image Compiler Options
+        // ======================
         //
         // Boot image generation options
         //
@@ -365,58 +423,13 @@ pub(crate) fn build_jvm_args<'a>(mode: RuntimeMode) -> Result<InitArgs<'a>> {
             "--instruction-set-features=",
         )?
         .try_extra_opts(Some(PS::ImageCompiler), "dalvik.vm.image-dex2oat-flags")?
-        // Set the properties for locale
-        .option(format!("-Duser.locale={}", read_locale()?))
-        // Trace files are stored in /data/misc/trace, which is writable only
-        // in debugging mode.
-        .try_cond(
-            system_properties::read_bool("ro.debuggable", false)?
-                && system_properties::read_bool("dalvik.vm.method-trace", false)?,
-            |b| {
-                Ok(b.option("-Xmethod-trace")
-                    .try_sysprop("dalvik.vm.method-trace-file", "-Xmethod-trace-file:", None)?
-                    // Property key is intentionally missing the 'e' from "size".
-                    .try_sysprop(
-                        "dalvik.vm.method-trace-file-siz",
-                        "-Xmethod-trace-file-size:",
-                        None,
-                    )?
-                    .cond_options(
-                        system_properties::read_bool("dalvik.vm.method-trace-stream", false)?,
-                        &["-Xmethod-trace-stream"],
-                    ))
-            },
-        )?
-        // Native bridge library. "0" means that native bridge is disabled.
+        // =============
+        // Extra Options
+        // =============
         //
-        // Note: bridging is only enabled for the zygote. Other runs of
-        //       app_process may not have the permissions to mount etc.
-        .try_optional_block(system_properties::read("ro.dalvik.vm.native.bridge")?, |b, val| {
-            match val.as_str() {
-                "" | "0" => Ok(b),
-                val => Ok(b.option(format!("-XX:NativeBridge={val}"))),
-            }
-        })?
-        .option(format!(
-            "--cpu-abilist={}",
-            system_properties::read(CPU_ABILIST_SYSPROP_NAME)?
-                .filter(|s| !s.is_empty())
-                .ok_or_else(|| Error::MissingProperty(CPU_ABILIST_SYSPROP_NAME.to_owned()))?
-        ))
-        // Dalvik-cache pruning counter
-        .try_sysprop("dalvik.vm.zygote.max-boot-retry", "-Xzygote-max-boot-retry=", None)?
-        // If set, the property below can be used to enable core platform API violation reporting.
-        .try_sysprop(
-            "persist.debug.dalvik.vm.core_platform_api_policy",
-            "-Xcore-platform-api-policy:",
-            None,
-        )?
-        // Retrieve the build fingerprint and provide it to the runtime. That
-        // way, ANR dumps will contain the fingerprint and can be parsed.
+        // Parse this late so it overrides others
         //
-        // Fingerprints are potentially longer than PROPERTY_VALUE_MAX, so
-        // parseRuntimeOption() cannot be used here.
-        .try_sysprop("ro.build.fingerprint", "-Xfingerprint:", None)?
+        .try_extra_opts(None, "dalvik.vm.extra-opts")?
         .build()
         .map_err(Error::from)
 }

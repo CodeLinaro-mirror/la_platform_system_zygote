@@ -28,6 +28,7 @@ table SpawnAndroidNative {
     top_app: bool;
     instruction_set: string;
     app_data_dir: string;
+    cgroup_uid: int32;
 }
 
 table SpawnSubspeciesAndroidNative {
@@ -47,6 +48,7 @@ table SpawnSubspeciesAndroidNative {
     reserved_size: uint64;
     instruction_set: string;
     app_data_dir: string;
+    cgroup_uid: int32;
 }
 
 table SpawnMock {

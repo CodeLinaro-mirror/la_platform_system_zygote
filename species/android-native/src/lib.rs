@@ -339,8 +339,20 @@ impl Species for App {
 
         // Create a cgroup for the process
         if sys::getuid() == 0 {
+            let cgroup_uid = match spawn_payload {
+                SpawnPayload::AndroidNative { cgroup_uid, .. }
+                | SpawnPayload::AndroidNativeSubspecies { cgroup_uid, .. } => cgroup_uid,
+                _ => {
+                    panic!("Invalid spawn payload for species {}: {:?}", self.name(), spawn_payload)
+                }
+            };
+
             cgroup::create(
-                spawn_params.uid.expect("No UID specified").try_into().expect("Invalid UID"),
+                cgroup_uid
+                    .or(spawn_params.uid)
+                    .expect("No UID specified")
+                    .try_into()
+                    .expect("Invalid UID"),
                 sys::getpid(),
             )
             .expect("Unable to create cgroup for process");
@@ -398,6 +410,7 @@ impl Species for App {
             library_relro_path,
             instruction_set,
             app_data_dir,
+            cgroup_uid: _,
         } = payload
         else {
             panic!("Invalid spawn payload for species {}: {:?}", self.name(), payload);

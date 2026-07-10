@@ -153,9 +153,9 @@ impl Iterator for ProcFdIterator {
     }
 }
 
-/// Read file descriptor information from procfs into a CStringBuffer.
-pub fn get_proc_fd_link_info(fd: RawFd) -> ProcFsResult<crate::CStringBuffer> {
-    let mut path_cstr_buff = ArrayVec::<u8, { crate::BUFFER_SIZE_STRINGS }>::new();
+/// Read file descriptor information from procfs into a [`crate::zeroed::Buffer`].
+pub fn get_proc_fd_link_info(fd: RawFd) -> ProcFsResult<crate::zeroed::Buffer> {
+    let mut path_cstr_buff = ArrayVec::<u8, { crate::BUFFER_SIZE_DEFAULT }>::new();
 
     // The buffer size (512) can store more decimal digits than can be
     // represented in the file descriptor storage type.

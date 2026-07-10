@@ -79,6 +79,7 @@ rust_defaults {
         android: {
             features: [
                 "android-native",
+                "android-managed",
             ],
         },
         host: {

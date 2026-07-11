@@ -47,6 +47,7 @@ phony {
         "libzygote_test",
         "libzygote_species_mock",
         "libzygote_species_libapp",
+        "libzygote_species_android_managed",
         "libzygote_species_android_native",
         "zygote_core_unit_tests",
         "zygote_cli",

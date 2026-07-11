@@ -13,7 +13,13 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! This module provides safe wrappers around unsafe libc calls.
+//! This module provides safe wrappers around unsafe libc calls.  Custom
+//! wrappers are used for the following reasons:
+//!   1. Neither `nix` nor `rustix` provide all of the functionality we need
+//!   2. Both `nix` and `rustic` open extra, unobservable, file descriptors
+//!      during some filesystem operations, which interferes with the file
+//!      descriptor registry.
+//!   3. We do not want to mix multiple `libc` abstractions/bindings
 
 use core::{
     ffi::{CStr, FromBytesUntilNulError, c_char, c_int, c_short, c_uint, c_void},
@@ -34,6 +40,7 @@ use zerocopy::{FromBytes, error::ConvertError};
 pub mod android;
 mod libc_fill;
 pub mod procfs;
+pub mod zeroed;
 
 pub use libc_fill::CloneArgs;
 #[cfg(not(target_env = "musl"))]
@@ -65,22 +72,22 @@ pub type which_t = c_int;
 /// because it was large enough to fit all strings that were observed during
 /// testing.  Testing should be performed to see if a smaller value can be
 /// used.
-pub const BUFFER_SIZE_STRINGS: usize = 512;
+pub const BUFFER_SIZE_DEFAULT: usize = 512;
 const_assert!(
-    BUFFER_SIZE_STRINGS
+    BUFFER_SIZE_DEFAULT
         >= mem::size_of::<libc::sockaddr_un>() - mem::offset_of!(libc::sockaddr_un, sun_path)
 );
-
-// TODO: Consider making this an ArrayVec
-/// Buffers used for static string allocations
-pub type CStringBuffer = [u8; BUFFER_SIZE_STRINGS];
-/// A zero-initialized buffer, ensuring null-terminated strings
-pub const BUFFER_INIT_CSTRING: CStringBuffer = [0u8; BUFFER_SIZE_STRINGS];
 
 /// Helper trait for converting types into `CStr`s
 pub trait AsCStr {
     /// Create a CStr object referencing this character buffer
     fn as_cstr(&self) -> Result<&CStr>;
+}
+
+impl<const N: usize> AsCStr for zeroed::Buffer<N> {
+    fn as_cstr(&self) -> Result<&CStr> {
+        Ok(CStr::from_bytes_until_nul(self.as_ref())?)
+    }
 }
 
 impl<const N: usize> AsCStr for [u8; N] {
@@ -120,7 +127,7 @@ impl Display for Errno {
         if let Ok(name) = error_name(self.code) {
             write!(f, " ({:?})", name)?;
         }
-        if let Ok(buffer) = error_description(self.code)
+        if let Ok(buffer) = error_description::<128>(self.code)
             && let Ok(desc) = buffer.as_cstr()
         {
             write!(f, ": {:?}", desc)
@@ -132,7 +139,7 @@ impl Display for Errno {
     #[cfg(any(target_env = "musl", all(target_os = "linux", soong)))]
     fn fmt(&self, f: &mut Formatter<'_>) -> std::result::Result<(), fmt::Error> {
         write!(f, "Errno")?;
-        if let Ok(buff) = error_description(self.code)
+        if let Ok(buff) = error_description::<128>(self.code)
             && let Ok(desc) = buff.as_cstr()
         {
             write!(f, ": {:?}", desc)
@@ -150,7 +157,7 @@ impl Debug for Errno {
         if let Ok(name) = error_name(self.code) {
             debug_struct.field("name", &name);
         }
-        if let Ok(buff) = error_description(self.code)
+        if let Ok(buff) = error_description::<128>(self.code)
             && let Ok(desc) = buff.as_cstr()
         {
             debug_struct.field("description", &desc);
@@ -162,7 +169,7 @@ impl Debug for Errno {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::result::Result<(), fmt::Error> {
         let mut debug_struct = f.debug_struct("Errno");
         debug_struct.field("code", &self.code);
-        if let Ok(buff) = error_description(self.code)
+        if let Ok(buff) = error_description::<128>(self.code)
             && let Ok(desc) = buff.as_cstr()
         {
             debug_struct.field("description", &desc);
@@ -863,12 +870,14 @@ impl Drop for EffectiveIdContext {
 }
 
 /// Build a buffer-allocated NUL-terminated representation of a string
-pub fn build_nul_terminated_string(str_in: &str) -> Result<CStringBuffer> {
-    if str_in.len() >= BUFFER_SIZE_STRINGS {
-        return Err(Error::StringExceedsBufferSize(str_in.len(), BUFFER_SIZE_STRINGS));
+pub fn build_nul_terminated_string<const BUFFER_LEN: usize>(
+    str_in: &str,
+) -> Result<zeroed::Buffer<BUFFER_LEN>> {
+    if str_in.len() >= BUFFER_LEN {
+        return Err(Error::StringExceedsBufferSize(str_in.len(), BUFFER_LEN));
     }
 
-    let mut buffer: CStringBuffer = BUFFER_INIT_CSTRING;
+    let mut buffer = zeroed::Buffer::new();
     buffer[..str_in.len()].copy_from_slice(str_in.as_bytes());
 
     Ok(buffer)
@@ -893,7 +902,7 @@ pub fn have_write_permissions(path: &std::path::Path) -> Result<bool> {
     };
 
     let preexisting_path = test_path.exists();
-    let path_buffer = build_nul_terminated_string(
+    let path_buffer = build_nul_terminated_string::<BUFFER_SIZE_DEFAULT>(
         test_path.to_str().ok_or(Error::OsString(test_path.as_os_str().to_os_string()))?,
     )?;
     let open_result = open(path_buffer.as_cstr()?, libc::O_CREAT | libc::O_WRONLY, Some(0o600));
@@ -1076,11 +1085,13 @@ pub fn epoll_wait(epfd: RawFd, events: &mut [EpollEvent], timeout: c_int) -> Res
 /// This function uses `strerror_r` because `strerror` is not thread-safe.
 ///
 /// See: `man strerror`
-pub fn error_description(code: c_int) -> Result<CStringBuffer> {
-    let mut buffer: CStringBuffer = BUFFER_INIT_CSTRING;
+pub fn error_description<const BUFFER_SIZE: usize>(
+    code: c_int,
+) -> Result<zeroed::Buffer<BUFFER_SIZE>> {
+    let mut buffer = zeroed::Buffer::new();
 
     // SAFETY: The pointer argument refers to memory allocated in this function.
-    let retval = unsafe { libc::strerror_r(code, buffer.as_mut_ptr().cast(), buffer.len()) };
+    let retval = unsafe { libc::strerror_r(code, buffer.as_mut_ptr().cast(), buffer.size()) };
 
     if retval == 0 { Ok(buffer) } else { Err(Error::Libc(Errno { code: retval })) }
 }
@@ -1518,8 +1529,8 @@ pub fn readdir(dir: &LibcDir) -> Option<NonNull<libc::dirent>> {
 /// A safe wrapper around [`libc::readlink`].
 ///
 /// See: `man readlink`
-pub fn readlink(path_name: &CStr) -> Result<CStringBuffer> {
-    let mut link_buffer: CStringBuffer = BUFFER_INIT_CSTRING;
+pub fn readlink<const BUFFER_SIZE: usize>(path_name: &CStr) -> Result<zeroed::Buffer<BUFFER_SIZE>> {
+    let mut link_buffer = zeroed::Buffer::new();
 
     check_failure_with_payload(
         // SAFETY: The path name is guaranteed to be a valid null-terminated C
@@ -1528,11 +1539,7 @@ pub fn readlink(path_name: &CStr) -> Result<CStringBuffer> {
         //         provide the buffer length to the libc call.  The return
         //         value is checked and wrapped in a Result.
         unsafe {
-            libc::readlink(
-                path_name.as_ptr(),
-                link_buffer.as_mut_ptr().cast(),
-                mem::size_of::<CStringBuffer>(),
-            )
+            libc::readlink(path_name.as_ptr(), link_buffer.as_mut_ptr().cast(), link_buffer.size())
         },
         |_| link_buffer,
     )

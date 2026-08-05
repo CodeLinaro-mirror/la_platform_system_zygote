@@ -24,7 +24,6 @@
 
 use core::{ffi::c_int, fmt};
 use std::{
-    cmp::Ordering,
     convert::TryFrom,
     ffi::{CStr, CString, FromBytesWithNulError},
     os::fd::RawFd,
@@ -927,23 +926,6 @@ impl FileDescriptorRegistry {
             || self.species.file_is_allowed(context, path))
     }
 
-    /// Searches through the sorted list of file descriptors (starting from
-    /// `index_state`) to check if a given descriptor is registered.
-    fn is_registered(&self, fd: RawFd, index_state: &mut usize, index_end: usize) -> bool {
-        while *index_state < index_end {
-            match self.data[*index_state].fd.cmp(&fd) {
-                Ordering::Less => *index_state += 1,
-                Ordering::Equal => {
-                    *index_state += 1;
-                    return true;
-                }
-                _ => return false,
-            }
-        }
-
-        false
-    }
-
     /// Close all file descriptors registered with `DupeNull`, `Close`, and
     /// `Reopen` actions.
     #[tracing::instrument(level = "trace", skip_all)]
@@ -959,18 +941,25 @@ impl FileDescriptorRegistry {
     /// Adds a file descriptor to the registry and associates it with the
     /// provided action.
     pub fn register(&mut self, fd: RawFd, action: Action) -> FdRegistryResult<()> {
+        self.register_with_info(fd, action, FileDescriptorInfo::try_from(fd)?)
+    }
+
+    fn register_with_info(
+        &mut self,
+        fd: RawFd,
+        action: Action,
+        info: FileDescriptorInfo,
+    ) -> FdRegistryResult<()> {
         match self.data.binary_search_by(|entry| entry.fd.cmp(&fd)) {
             Ok(entry_index) => {
                 if self.data[entry_index].closed() {
-                    self.data[entry_index] =
-                        FileDescriptorEntry::new(fd, FileDescriptorInfo::try_from(fd)?, action);
+                    self.data[entry_index] = FileDescriptorEntry::new(fd, info, action);
                     Ok(())
                 } else {
                     Err(FdRegistryError::ReregisteredFd(fd))
                 }
             }
             Err(insert_index) => {
-                let info = FileDescriptorInfo::try_from(fd)?;
                 if action == Action::Reopen && !matches!(info, FileDescriptorInfo::File { .. }) {
                     Err(FdRegistryError::InvalidActionForFileType {
                         fd,
@@ -1003,13 +992,12 @@ impl FileDescriptorRegistry {
     pub fn register_new(&mut self, context: Context) -> FdRegistryResult<()> {
         debug_assert!(self.data.is_sorted_by_key(|entry| entry.fd));
 
-        let mut registry_index: usize = 0;
-        let num_preexisting_entries = self.data.len();
-
         for fd_result in ProcFdIterator::new()? {
             let fd = fd_result?;
-            if self.is_registered(fd, &mut registry_index, num_preexisting_entries) {
-                continue;
+            if let Ok(idx) = self.data.binary_search_by(|entry| entry.fd.cmp(&fd)) {
+                if !self.data[idx].closed() {
+                    continue;
+                }
             }
 
             let info = FileDescriptorInfo::try_from(fd)?;
@@ -1065,11 +1053,7 @@ impl FileDescriptorRegistry {
                 }
             };
 
-            self.data.push(FileDescriptorEntry::new(fd, info, action));
-        }
-
-        if self.data.len() != num_preexisting_entries {
-            self.data.sort_by_key(|entry| entry.fd);
+            self.register_with_info(fd, action, info)?;
         }
 
         Ok(())
@@ -1083,7 +1067,10 @@ impl FileDescriptorRegistry {
 
 #[cfg(test)]
 mod test {
-    use std::{fs::File, os::fd::AsRawFd};
+    use std::{
+        fs::File,
+        os::fd::{AsRawFd, IntoRawFd},
+    };
 
     use zygote_core::test::{ZygoteBinaryPaths, manage_test};
     use zygote_sys::{
@@ -1092,7 +1079,10 @@ mod test {
     };
 
     use crate::{
-        file_descriptors::{Context, FileDescriptorInfo, FileDescriptorRegistry, SocketAddress},
+        file_descriptors::{
+            Action, AuditError, AuditErrorRepr, Context, FileDescriptorInfo,
+            FileDescriptorRegistry, SocketAddress,
+        },
         species::link_library_and_extract_constructor,
     };
 
@@ -1224,6 +1214,77 @@ mod test {
             // Clean up
             drop(file);
             std::fs::remove_file(path).unwrap();
+        });
+    }
+
+    #[test]
+    fn registry_register_recycled_fd() {
+        manage_test(|| {
+            let paths = ZygoteBinaryPaths::new().unwrap();
+            let turtle =
+                // SAFETY: The build system is responsible for placing the Mock species' library in
+                // this location.
+                unsafe { link_library_and_extract_constructor(paths.libzygote_species_mock) }
+                    .unwrap()();
+
+            let mut registry =
+                FileDescriptorRegistry::new(turtle).expect("Failed to create registry");
+
+            // Create a temporary file and register it to the registry.
+            let file_path1 = "/tmp/zygote_test_recycled_file1";
+            let file1 = File::create(file_path1).unwrap();
+            let raw_fd1 = file1.into_raw_fd();
+            registry.allow_file(file_path1.to_string());
+            registry.register(raw_fd1, Action::Close).unwrap();
+
+            // Execute actions: closes raw_fd1 and sets entry.executed = true.
+            registry.execute_actions(crate::file_descriptors::ForkType::Subspecies).unwrap();
+
+            // Verify that the entry for raw_fd1 is marked as closed.
+            let closed_entry = registry.data.iter().find(|entry| entry.fd == raw_fd1).unwrap();
+            assert!(closed_entry.closed());
+
+            // Create a second temporary file (which re-uses the closed FD).
+            let file_path2 = "/tmp/zygote_test_recycled_file2";
+            let file2 = File::create(file_path2).unwrap();
+            let raw_fd2 = file2.as_raw_fd();
+            assert_eq!(raw_fd1, raw_fd2);
+            registry.allow_file(file_path2.to_string());
+
+            // Call register_new: this overwrites the closed entry for the new file.
+            registry.register_new(Context::PostSpeciation).unwrap();
+
+            // Verify closed raw_fd1 is purged and raw_fd2 is active in registry.data.
+            assert!(!registry.data.iter().any(|entry| entry.fd == raw_fd1 && entry.closed()));
+            assert!(registry.data.iter().any(|entry| entry.fd == raw_fd2 && !entry.closed()));
+
+            // Audit should pass without errors (ignoring harmless stdout/err offset differences
+            // from test logging).
+            match registry.audit() {
+                Ok(()) => {}
+                Err(AuditError(AuditErrorRepr::RegistryStateMismatch {
+                    fd,
+                    mut expected,
+                    mut actual,
+                })) if fd == 1 || fd == 2 => {
+                    if let FileDescriptorInfo::File { ref mut offset, .. } = *expected {
+                        *offset = 0;
+                    }
+                    if let FileDescriptorInfo::File { ref mut offset, .. } = *actual {
+                        *offset = 0;
+                    }
+                    assert_eq!(
+                        expected, actual,
+                        "Audit failed with non-offset mismatch on stdio fd {fd}"
+                    );
+                }
+                Err(err) => panic!("Audit failed: {:?}", err),
+            }
+
+            // Clean up
+            drop(file2);
+            std::fs::remove_file(file_path1).unwrap();
+            std::fs::remove_file(file_path2).unwrap();
         });
     }
 }

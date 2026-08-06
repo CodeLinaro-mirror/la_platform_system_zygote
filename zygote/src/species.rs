@@ -152,6 +152,10 @@ pub trait Species: std::fmt::Debug {
     /// Called during server initialization (after `on_start` but before
     /// `on_server_ready`), this callback allows species to preload resources
     /// used by new processes.
+    ///
+    /// Preloaded libraries are not allowed to create persistent threads.  If
+    /// additional threads exist after the preload event an assertion will fail
+    /// and terminate the Zygote process.
     fn preload(&self) -> Result<(), Error>;
 
     /// Child-process re-initialization logic that runs before the rest of the
@@ -169,7 +173,11 @@ pub trait Species: std::fmt::Debug {
     /// A callback for setting SecComp filters
     fn set_seccomp_filters(&self, spawn_params: &SpawnParamsCommon, spawn_payload: &SpawnPayload);
 
-    /// Perform post-fork work in the new child zygote process
+    /// Perform post-fork work in the new child zygote process.
+    ///
+    /// Preloaded libraries are not allowed to create persistent threads.  If
+    /// additional threads exist after the preload event an assertion will fail
+    /// and terminate the Zygote process.
     fn speciate(&self, payload: &SpawnPayload);
 
     /// Syncs the internal state of file descriptors in libraries like liblog.

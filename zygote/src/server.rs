@@ -52,7 +52,9 @@ use zygote_sys::{
     self as sys, EpollEvent, EpollHandle,
     LoopControl::{self, *},
     LoopExit, TaskFailure, WaitId,
-    procfs::{self, ProcStat, debug_assert_single_threaded, get_proc_fd_path},
+    procfs::{
+        self, ProcStat, assert_single_threaded, debug_assert_single_threaded, get_proc_fd_path,
+    },
 };
 
 const BUFFER_SIZE_CLIENT_SOCKETS: usize = 16;
@@ -1059,6 +1061,8 @@ impl Server {
             child_process::re_initialize(server.species.as_mut(), &spawn_params, spawn_payload);
 
             server.species.speciate(spawn_payload);
+            assert_single_threaded();
+
             server.registry.register_new(file_descriptors::Context::PostSpeciation)?;
 
             server
@@ -1128,6 +1132,7 @@ impl Server {
             //         may be called.
             let dlopen_result =
                 unsafe { Library::open(Some(library_path), RTLD_GLOBAL | RTLD_NOW) };
+            assert_single_threaded();
 
             match dlopen_result {
                 Ok(library) => {
@@ -1145,6 +1150,7 @@ impl Server {
 
         // Give the species implementation a chance to preload resources.
         self.species.preload()?;
+        assert_single_threaded();
 
         Ok(())
     }

@@ -53,6 +53,7 @@ macro_rules! reg_jni {
 
 #[allow(unused)]
 const JNI_REGISTRY_FUNCTIONS: &[RegJNIRec] = &[
+    reg_jni!(register_core_jni_helpers),
     reg_jni!(register_com_android_internal_os_ApplicationSharedMemory),
     reg_jni!(register_com_android_internal_os_RuntimeInit),
     reg_jni!(register_com_android_internal_os_ZygoteInit_nativeZygoteInit),
@@ -364,6 +365,8 @@ mod inner {
         // These functions are in the `android` namespace and must have their
         // `link_name` manually mangled and specified.
 
+        #[link_name = "_ZN7android25register_core_jni_helpersEP7_JNIEnv"]
+        pub(crate) unsafe fn register_core_jni_helpers(env: *mut JNIEnv) -> c_int;
         #[link_name = "_ZN7android38register_android_app_admin_SecurityLogEP7_JNIEnv"]
         pub(crate) unsafe fn register_android_app_admin_SecurityLog(env: *mut JNIEnv) -> c_int;
         #[link_name = "_ZN7android37register_android_content_AssetManagerEP7_JNIEnv"]

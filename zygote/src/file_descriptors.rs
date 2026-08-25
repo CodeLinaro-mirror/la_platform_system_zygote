@@ -491,25 +491,36 @@ impl FileDescriptorEntryError {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum EntryState {
+    Registered,
+    Executed,
+    ClosedExternally,
+}
+
 #[derive(Debug)]
 struct FileDescriptorEntry {
     fd: RawFd,
     info: FileDescriptorInfo,
     action: Action,
-    executed: bool,
+    state: EntryState,
 }
 
 impl FileDescriptorEntry {
     /// Create a new file descriptor registry entry
     fn new(fd: RawFd, info: FileDescriptorInfo, action: Action) -> Self {
-        Self { fd, info, action, executed: false }
+        Self { fd, info, action, state: EntryState::Registered }
     }
 
     /// Check to see if the file descriptor has been closed
     fn closed(&self) -> bool {
-        match self.action {
-            Action::Close | Action::CloseUnlessSpawnSubspecies => self.executed,
-            Action::DupeNull | Action::Ignore | Action::Reopen => false,
+        match self.state {
+            EntryState::Registered => false,
+            EntryState::Executed => match self.action {
+                Action::Close | Action::CloseUnlessSpawnSubspecies => true,
+                Action::DupeNull | Action::Ignore | Action::Reopen => false,
+            },
+            EntryState::ClosedExternally => true,
         }
     }
 
@@ -523,26 +534,26 @@ impl FileDescriptorEntry {
         dev_null_fd: RawFd,
         fork_type: ForkType,
     ) -> Result<bool, FileDescriptorEntryError> {
-        if !self.executed {
+        if self.state == EntryState::Registered {
             match self.action {
                 Action::Close => {
                     sys::close(self.fd)
                         .map_err(|error| FileDescriptorEntryError::close_failed(self.fd, error))?;
-                    self.executed = true;
+                    self.state = EntryState::Executed;
                 }
                 Action::CloseUnlessSpawnSubspecies => {
                     if matches!(fork_type, ForkType::Application) {
                         sys::close(self.fd).map_err(|error| {
                             FileDescriptorEntryError::close_failed(self.fd, error)
                         })?;
-                        self.executed = true;
+                        self.state = EntryState::Executed;
                     }
                 }
                 Action::DupeNull => {
                     sys::dup3(dev_null_fd, self.fd, libc::O_CLOEXEC).map_err(|error| {
                         FileDescriptorEntryError::dup_null_failed(self.fd, error)
                     })?;
-                    self.executed = true;
+                    self.state = EntryState::Executed;
                 }
                 Action::Ignore => {
                     // Nothing to see here
@@ -599,7 +610,7 @@ impl FileDescriptorEntry {
                         sys::close(new_fd).map_err(|error| {
                             FileDescriptorEntryError::close_failed(self.fd, error)
                         })?;
-                        self.executed = true;
+                        self.state = EntryState::Executed;
                     }
                     _ => {
                         // The FileDescriptorRegistry::register() function
@@ -610,7 +621,7 @@ impl FileDescriptorEntry {
                 },
             }
         }
-        Ok(self.executed)
+        Ok(self.state == EntryState::Executed)
     }
 
     /// Close the file descriptor if it is registered with `DupeNull`, `Close`,
@@ -913,7 +924,11 @@ impl FileDescriptorRegistry {
             entry.execute(dev_null_fd, fork_type)?;
         }
 
+        sys::close(dev_null_fd).map_err(FdRegistryError::DevNullFailure)?;
+
         self.species.sync_fd_state();
+        self.update_externally_closed_fd_entries();
+
         Ok(())
     }
 
@@ -935,7 +950,23 @@ impl FileDescriptorRegistry {
         }
 
         self.species.sync_fd_state();
+        self.update_externally_closed_fd_entries();
+
         Ok(())
+    }
+
+    /// Update registry entries for file descriptors that have been closed outside
+    /// of the registry (e.g. by `Species::sync_fd_state`).
+    fn update_externally_closed_fd_entries(&mut self) {
+        for entry in &mut self.data {
+            // We are only interested in `Action::Ignore` entries here because others must be
+            // controlled by the registry (verified in `audit`).
+            if entry.action == Action::Ignore
+                && matches!(sys::fcntl_getfd(entry.fd), Err(sys::Error::Libc(ref errno)) if errno.is(libc::EBADF))
+            {
+                entry.state = EntryState::ClosedExternally;
+            }
+        }
     }
 
     /// Adds a file descriptor to the registry and associates it with the
@@ -1285,6 +1316,63 @@ mod test {
             drop(file2);
             std::fs::remove_file(file_path1).unwrap();
             std::fs::remove_file(file_path2).unwrap();
+        });
+    }
+
+    #[test]
+    fn registry_ignore_fd_closed_externally() {
+        manage_test(|| {
+            let paths = ZygoteBinaryPaths::new().unwrap();
+            let turtle =
+                // SAFETY: The build system is responsible for placing the Mock species' library in
+                // this location.
+                unsafe { link_library_and_extract_constructor(paths.libzygote_species_mock) }
+                    .unwrap()();
+
+            let mut registry =
+                FileDescriptorRegistry::new(turtle).expect("Failed to create registry");
+
+            // Create a temporary file and register it to the registry as Action::Ignore.
+            let file_path = "/tmp/zygote_test_ignore_closed_file";
+            let file = File::create(file_path).unwrap();
+            let raw_fd = file.into_raw_fd();
+            registry.allow_file(file_path.to_string());
+            registry.register(raw_fd, Action::Ignore).unwrap();
+
+            // Simulate external closure (e.g. sync_fd_state calling __android_log_close).
+            sys::close(raw_fd).unwrap();
+
+            // Execute actions: should detect raw_fd is closed and mark entry.executed = true.
+            registry.execute_actions(crate::file_descriptors::ForkType::Subspecies).unwrap();
+
+            // Verify that the entry for raw_fd is marked as closed.
+            let closed_entry = registry.data.iter().find(|entry| entry.fd == raw_fd).unwrap();
+            assert!(closed_entry.closed());
+
+            // Audit should pass without errors for the closed Action::Ignore fd.
+            match registry.audit() {
+                Ok(()) => {}
+                Err(AuditError(AuditErrorRepr::RegistryStateMismatch {
+                    fd,
+                    mut expected,
+                    mut actual,
+                })) if fd == 1 || fd == 2 => {
+                    if let FileDescriptorInfo::File { ref mut offset, .. } = *expected {
+                        *offset = 0;
+                    }
+                    if let FileDescriptorInfo::File { ref mut offset, .. } = *actual {
+                        *offset = 0;
+                    }
+                    assert_eq!(
+                        expected, actual,
+                        "Audit failed with non-offset mismatch on stdio fd {fd}"
+                    );
+                }
+                Err(err) => panic!("Audit failed: {:?}", err),
+            }
+
+            // Clean up
+            std::fs::remove_file(file_path).unwrap();
         });
     }
 }
